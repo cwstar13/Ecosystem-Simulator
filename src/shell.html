@@ -1,0 +1,253 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ecosystem Simulator</title>
+<!--
+  ECOSYSTEM SIMULATOR — v2
+  ------------------------
+  How the code is organized (so you can tweak it):
+   1. BIOMES: every biome, plant and animal as plain data. Change numbers, add a species
+      (copy a line), or add a whole biome by copying a block.
+   2. Core simulation: world generation, plants, weather, decomposers, air (CO2/O2), fire,
+      animals, migration, evolution. Nothing in it touches the page.
+   3. Models: how each animal and plant is drawn from simple shapes.
+   4. Drawing the world in 2.5D, the graph, buttons and panels.
+
+  Units: the map is COLS x ROWS cells. Time moves in "ticks"; TPD ticks = 1 day.
+  Energy, water, health, plant biomass, soil and moisture are all 0..1.
+-->
+<style>
+:root{--bg:#f3f0e8;--panel:#fffdf8;--ink:#22302a;--muted:#6b776f;--line:#ddd5c5;--accent:#2f7d5b;--warn:#b8442a;--hdr:#1e3a2e}
+*{box-sizing:border-box}
+body{margin:0;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink);font-size:14px;line-height:1.35}
+header{display:flex;flex-wrap:wrap;gap:8px 10px;align-items:center;padding:10px 16px;background:var(--hdr);color:#f1ede2;position:sticky;top:0;z-index:5}
+header h1{font-size:17px;margin:0 8px 0 0;font-weight:650;letter-spacing:.2px}
+header select{font:inherit;padding:5px 8px;border-radius:7px;border:1px solid #3f6655;background:#2b4c3d;color:#f1ede2}
+.btn{font:inherit;font-size:13px;border:1px solid var(--line);background:#fff;color:var(--ink);padding:5px 10px;border-radius:7px;cursor:pointer;white-space:nowrap}
+.btn:hover{border-color:var(--accent)}
+.btn.on{background:var(--accent);color:#fff;border-color:var(--accent)}
+.btn.warn{color:var(--warn);border-color:#e6b8ab}
+.btn.small{padding:3px 7px;font-size:12px}
+.btn.add{color:var(--accent);border-color:#b9d6c6;background:#f2f8f4}
+header .btn{background:#2b4c3d;color:#f1ede2;border-color:#3f6655}
+header .btn.on{background:#e9c46a;color:#1e3a2e;border-color:#e9c46a}
+.seg{display:inline-flex;gap:3px}
+.clock{display:flex;flex-wrap:nowrap;gap:12px;align-items:center;margin-left:auto;font-variant-numeric:tabular-nums;font-size:13px;white-space:nowrap}
+.clock span{display:inline-block;overflow:hidden;text-overflow:ellipsis}
+#cDayW{width:64px} #cSeason{width:54px} #cTime{width:40px} #cTemp{width:96px} #cWeather{width:84px}
+.spd{display:flex;align-items:center;gap:6px;font-size:13px;white-space:nowrap}
+.spd input{width:130px;accent-color:#d7b25a}
+.spd input[type=number]{width:58px;font:inherit;font-size:13px;padding:2px 4px;border-radius:5px;border:1px solid #5d6b62;background:#f7f4ec;color:#1f2a24;font-variant-numeric:tabular-nums}
+.spd span{margin-left:-4px}
+.clock b{font-size:14px}
+main{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:14px;padding:14px;max-width:1460px;margin:0 auto}
+/* Fixed layout: the page never scrolls. The map stays put; the sidebar (and the graph, if needed) scroll on their own. */
+html,body{height:100%;overflow:hidden}
+body{display:flex;flex-direction:column}
+header{flex:none}
+main{flex:1;min-height:0;width:100%;overflow:hidden;grid-template-rows:minmax(0,1fr)}
+main>section{display:flex;flex-direction:column;min-height:0;gap:12px}
+main>section>.card{margin-bottom:0}
+#worldCard{flex:none}
+#graphCard{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain}
+#world{width:auto;max-width:100%;max-height:calc(100vh - var(--hdrH,56px) - 355px);margin:0 auto}
+#graph{width:auto;max-width:100%;height:auto;max-height:150px;margin:8px auto 0}
+main>aside{min-height:0;overflow-y:auto;overscroll-behavior:contain;padding-right:4px;scrollbar-width:thin}
+@media (max-width:860px){
+  main{grid-template-columns:1fr;grid-template-rows:auto minmax(0,1fr)}
+  #graphCard{display:none}
+  #world{max-height:52vh}
+}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-bottom:12px}
+.card h2{font-size:13px;text-transform:uppercase;letter-spacing:.6px;color:var(--muted);margin:0 0 8px;font-weight:650}
+.sub{font-size:11.5px;text-transform:uppercase;letter-spacing:.5px;color:var(--muted);margin:4px 0 2px}
+canvas{display:block;width:100%;height:auto;border-radius:6px}
+#world{cursor:crosshair;touch-action:none;background:#2a2f2a}
+/* full screen: just the simulation, scaled to fit */
+#worldWrap{position:relative;width:fit-content;max-width:100%;margin:0 auto}
+#worldWrap #world{display:block}
+.fsBtn{position:absolute;right:10px;bottom:10px;z-index:3;font:inherit;font-size:12.5px;font-weight:600;padding:6px 11px;border-radius:8px;border:1px solid rgba(255,255,255,.25);background:rgba(28,40,33,.88);color:#f1ede2;cursor:pointer;box-shadow:0 3px 12px rgba(0,0,0,.25);backdrop-filter:blur(4px)}
+.fsBtn:hover{background:rgba(40,58,47,.95)}
+#worldCard.fs{position:fixed;inset:0;z-index:50;margin:0;padding:0;border:0;border-radius:0;background:#151a16;display:flex;align-items:center;justify-content:center;max-width:none}
+#worldCard.fs #world{max-width:none;max-height:none;margin:0}
+#worldCard.fs #worldWrap{max-width:none;margin:0}
+#worldCard.fs .fsBtn{right:14px;bottom:14px;font-size:13.5px;padding:8px 13px}
+#worldCard.fs .hint{display:none}
+.hint{font-size:12.5px;color:var(--muted);margin-top:6px;min-height:1.3em}
+.tools{display:grid;grid-template-columns:repeat(3,1fr);gap:5px}
+.tools .btn{text-align:left}
+.row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.stat{display:grid;grid-template-columns:100px 1fr 74px;gap:6px;align-items:center;font-size:12.5px;margin:3px 0}
+.bar{height:8px;background:#ebe5d8;border-radius:5px;overflow:hidden}
+.bar>i{display:block;height:100%;background:var(--accent);border-radius:5px}
+.sp-group{font-size:11.5px;text-transform:uppercase;letter-spacing:.5px;color:var(--muted);margin:10px 0 3px}
+.sp-row{display:grid;grid-template-columns:30px 1fr auto;gap:6px;align-items:center;padding:2px 5px;border-radius:6px;cursor:pointer;font-size:13px}
+.sp-row:hover{background:#f1ece0}
+.sp-row.sel{background:#e3efe7}
+.sp-row.gone .nm{opacity:.55}
+.ico{width:30px;height:24px;object-fit:contain}
+.cnt{font-variant-numeric:tabular-nums;color:var(--muted);font-size:12.5px;text-align:right}
+.tag{font-size:10px;padding:1px 4px;border-radius:4px;background:#e8eee9;color:#4a6a58;margin-left:4px;white-space:nowrap}
+.tag.warn{background:#f7dcd3;color:var(--warn)}
+.tag.t-keystone{background:#efe3c4;color:#7a5a12}.tag.t-engineer{background:#e2dcef;color:#5a3f8a}.tag.t-pollinator{background:#fbefc4;color:#8a6a00}
+.tag.t-decomposer{background:#ece0d2;color:#6a4a2a}.tag.t-migrant{background:#dbe8f3;color:#2f5f8a}.tag.t-scavenger{background:#e9e4e2;color:#5a4a44}
+#detail{border-top:1px solid var(--line);margin-top:8px;padding-top:8px;font-size:13px}
+#detail p{margin:4px 0}
+.muted{color:var(--muted)}
+.legend{display:flex;flex-wrap:wrap;gap:4px 10px;margin-top:6px;font-size:12px}
+.legend span{display:inline-flex;align-items:center;gap:4px;cursor:pointer;user-select:none}
+.legend span.off{opacity:.35}
+.legend .btn{padding:1px 7px;font-size:11.5px}
+.sw{width:10px;height:10px;border-radius:3px;display:inline-block}
+#log{font-size:12.5px;margin:6px 0 0;padding-left:16px;color:var(--muted)}
+#log li{margin:2px 0}
+.follow-head{display:flex;align-items:center;gap:8px}
+.follow-head .emo{width:56px;height:42px;object-fit:contain}
+.follow-head input{font:inherit;font-weight:650;font-size:15px;border:1px solid transparent;border-radius:5px;padding:2px 4px;width:150px;background:transparent}
+.follow-head input:hover,.follow-head input:focus{border-color:var(--line);background:#fff}
+.kv{display:grid;grid-template-columns:1fr 1fr;gap:2px 12px;font-size:12.5px;margin-top:6px}
+.kv div span{color:var(--muted)}
+.modal{position:fixed;inset:0;background:rgba(20,30,25,.45);display:flex;align-items:center;justify-content:center;z-index:20}
+.modal.hidden{display:none}
+#sizeRow.hidden{display:none}
+.modal .box{background:#fff;border-radius:12px;max-width:420px;padding:18px 20px;box-shadow:0 10px 40px rgba(0,0,0,.25)}
+.modal h3{margin:0 0 8px;color:var(--warn)}
+.modal p{margin:6px 0}
+.modal .srcbox{max-width:980px;width:94vw;max-height:88vh;overflow:auto}
+.srct{border-collapse:collapse;width:100%;font-size:12.5px}
+.srct th,.srct td{border-bottom:1px solid var(--line);padding:4px 6px;text-align:left;vertical-align:top}
+.srct th{color:var(--muted);font-weight:600;font-size:11.5px;text-transform:uppercase;letter-spacing:.4px;position:sticky;top:0;background:var(--panel)}
+.srct td.n{font-variant-numeric:tabular-nums;white-space:nowrap}
+.est{display:inline-block;font-size:10.5px;padding:0 5px;border-radius:6px;background:#f3e6c4;color:#7a5a12}
+.ok{display:inline-block;font-size:10.5px;padding:0 5px;border-radius:6px;background:#d8efe2;color:#1f6a45}
+.srcref{font-size:12.5px;margin:3px 0}
+.srcref a{color:var(--accent)}
+label.chk{display:inline-flex;gap:6px;align-items:center;font-size:13px}
+.ctl{display:grid;grid-template-columns:110px 1fr 54px;gap:6px;align-items:center;font-size:13px;margin-top:8px}
+</style>
+</head>
+<body>
+<header>
+  <h1>🌍 Ecosystem Simulator</h1>
+  <select id="biomeSel" aria-label="Biome"></select>
+  <button class="btn" id="newBtn" title="Start a fresh world in this biome">↺ New world</button>
+  <button class="btn" id="viewBtn" title="Switch view">🗺️ Top-down</button>
+  <button class="btn" id="playBtn">⏸ Pause</button>
+  <button class="btn" id="srcBtn" title="Where the numbers come from">📚 Real data &amp; sources</button>
+  <label class="spd" title="Simulation speed">Speed <input type="range" id="speedSl" min="0" max="100" step="any" value="26.4"><input type="number" id="speedNum" min="0.25" max="48" step="0.25" value="1" title="Type a speed (0.25 to 48)"><span>×</span></label>
+  <div class="clock">
+    <span id="cDayW">Day <b id="cDay">0</b></span>
+    <span id="cSeason">Spring</span>
+    <span id="cTime">06:00</span>
+    <span id="cTemp">–</span>
+    <span id="cWeather">☀️</span>
+  </div>
+</header>
+
+
+<main>
+  <section>
+    <div class="card" id="worldCard">
+      <div id="worldWrap"><canvas id="world"></canvas><button class="fsBtn" id="fsBtn" title="Full screen (Esc to leave)">⛶ Full screen</button></div>
+      <div class="hint" id="hint"></div>
+    </div>
+    <div class="card" id="graphCard">
+      <div class="row" style="justify-content:space-between">
+        <h2 style="margin:0">Over time</h2>
+        <span class="seg" id="gModes"><button class="btn small on" id="gAnimals">Animals</button><button class="btn small" id="gPlants">Plants</button><button class="btn small" id="gAir">Air (CO₂/O₂)</button><button class="btn small" id="gEvo">Evolution</button></span>
+      </div>
+      <canvas id="graph"></canvas>
+      <div class="legend" id="legend"></div>
+    </div>
+  </section>
+
+  <aside>
+    <div class="card" id="biomeCard">
+      <h2 id="bName">Biome</h2>
+      <div class="muted" id="bDesc" style="font-size:12.5px;margin-bottom:6px"></div>
+      <div id="bStats"></div>
+    </div>
+
+    <div class="card">
+      <h2>Species</h2>
+      <div class="muted" style="font-size:12.5px">The world starts with just a few species. Press <b>+ Add</b> to bring in more.</div>
+      <div id="spList"></div>
+      <div id="detail" class="muted"></div>
+    </div>
+
+    <div class="card" id="webCard">
+      <h2>Food web</h2>
+      <div class="muted" style="font-size:12.5px">Who eats whom right now, from the plants and animals currently in your world. Arrows point from the food to the eater. Hover to highlight; click to open a species.</div>
+      <canvas id="webCv" style="width:100%;display:block;margin-top:6px;cursor:pointer"></canvas>
+      <div id="webInfo" class="muted" style="font-size:12.5px;min-height:34px"></div>
+      <div class="legend" style="margin-top:2px"><span><i style="display:inline-block;width:14px;height:3px;background:#3f9a4a;vertical-align:middle"></i> eats plants</span><span><i style="display:inline-block;width:14px;height:3px;background:#d0453a;vertical-align:middle"></i> hunts animals</span><span><i style="display:inline-block;width:14px;height:3px;background:#8a6a45;vertical-align:middle"></i> eats dead matter</span></div>
+    </div>
+
+    <div class="card" id="followCard">
+      <h2>Following</h2>
+      <div id="follow" class="muted" style="font-size:13px"></div>
+    </div>
+
+    <div class="card">
+      <h2>Tools</h2>
+      <div class="tools" id="tools"></div>
+      <div class="row hidden" id="sizeRow" style="margin-top:6px;align-items:center;gap:6px"><span class="muted" style="font-size:12.5px">Brush size:</span><div class="seg" id="sizeSeg"></div></div>
+      <div class="row" style="margin-top:6px"><span class="muted" style="font-size:12.5px">Plant to place:</span><select id="plantSel" style="font:inherit;font-size:13px;flex:1"></select></div>
+    </div>
+
+    <div class="card">
+      <h2>Events & experiments</h2>
+      <div class="row">
+        <button class="btn" id="evDrought">☀️ Drought</button>
+        <button class="btn" id="evFire">🔥 Wildfire</button>
+        <button class="btn" id="evRain">🌧️ Rainstorm</button>
+        <button class="btn" id="evTornado">🌪️ Tornado</button>
+        <button class="btn" id="evFlood">🌊 Flood</button>
+      </div>
+      <div class="ctl"><span>Climate shift</span><input type="range" id="climate" min="-8" max="8" step="1" value="0"><span id="climateV" class="cnt">+0°C</span></div>
+      <div class="ctl"><span>Evolution</span><select id="mutSel" style="font:inherit;font-size:13px"><option value="0">Off</option><option value="1" selected>Normal</option><option value="2">Fast</option></select><span></span></div>
+      <div class="row" style="margin-top:8px"><label class="chk"><input type="checkbox" id="sealChk"> Seal the air (like a closed terrarium)</label></div>
+      <ul id="log"></ul>
+    </div>
+
+    <div class="card">
+      <h2>Invasive species</h2>
+      <div id="invList" style="font-size:13px"></div>
+    </div>
+  </aside>
+</main>
+
+<div class="modal hidden" id="modal"><div class="box">
+  <h3 id="mTitle">⚠️ Introduce an invasive species?</h3>
+  <div id="mBody"></div>
+  <div class="row" style="justify-content:flex-end;margin-top:12px">
+    <button class="btn" id="mCancel">Cancel</button>
+    <button class="btn warn" id="mOk">Introduce anyway</button>
+  </div>
+</div></div>
+
+<div class="modal hidden" id="srcModal"><div class="box srcbox">
+  <div class="row" style="justify-content:space-between;align-items:center">
+    <h3 style="color:var(--ink);margin:0">Real data &amp; sources</h3>
+    <button class="btn" id="srcClose">Close</button>
+  </div>
+  <div class="seg" id="srcTabs" style="margin:10px 0"><button class="btn small on" data-t="how">How it works</button><button class="btn small" data-t="animals">Animals</button><button class="btn small" data-t="world">Plants &amp; fire</button><button class="btn small" data-t="check">Model vs reality</button><button class="btn small" data-t="refs">All sources</button></div>
+  <div id="srcBody"></div>
+</div></div>
+
+<script>
+/*DATA*/
+</script>
+<script>
+/*CORE*/
+</script>
+<script>
+/*SPRITES*/
+</script>
+<script>
+/*UI*/
+</script>
+</body>
+</html>
