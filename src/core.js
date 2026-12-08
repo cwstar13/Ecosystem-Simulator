@@ -367,7 +367,7 @@ function newWorld(key){
      introduced:{}, extinct:{}, everAlive:{}, deaths:{}, log:[], follow:null, distDirty:false, avgMoist:.5,
      co2:420, o2:20.95, sealed:false, climate:0, poll:0, flux:{photo:0,resp:0,decomp:0,fire:0,presp:0},
      away:{}, thist:{}, base:{}, damCount:0, burrowCount:0, avgSoil:0,
-     prod:(typeof PROD!=='undefined'&&PROD[key])||1, kstat:{}, fireDebt:0, burnedYr:0, annG:0, yrStats:[], ice:0, tornado:null, floodEv:null, truck:null, truckWait:0};
+     prod:(typeof PROD!=='undefined'&&PROD[key])||1, kstat:{}, fireDebt:0, burnedYr:0, annG:0, yrStats:[], ice:0, tornado:null, floodEv:null, truck:null, truckWait:0, denLog:{}, wakeLog:{}, wlev:0};
   indexDefs(); genMap(); computeDist(); seedPlants();
   if(B.water==='campus'){ const lawn=S.plants.findIndex(p=>p.id==='lawn'); for(let i=0;i<N;i++) if(S.zone[i]===Z_FIELD){ S.plant[i]=lawn; S.bio[i]=.75+R()*.2; } }   // mowed athletic fields
   S.landN=0; for(let i=0;i<N;i++) if(S.terr[i]===LAND) S.landN++;
@@ -434,7 +434,7 @@ function genMap(){
   const pond=(cx,cy,r)=>{ for(let y=-r-1;y<=r+1;y++) for(let x=-r-1;x<=r+1;x++){ const X=cx+x, Y=cy+y;
       if(X<0||Y<0||X>=COLS||Y>=ROWS) continue; if(x*x+y*y<=r*r+R()*r) setW(Y*COLS+X); } };
   const W=B.water;
-  if(W==='campus'){ genCampus(n1,n2); return; }
+  if(W==='campus'){ genCampus(n1,n2); addCavesArches(W); return; }
   if(W==='lake'){ for(let i=0;i<N;i++) if(S.elev[i]<.2) setW(i); pond(15+(R()*42|0),10+(R()*25|0),4); }
   else if(W==='oasis'){ pond(10+(R()*20|0),8+(R()*28|0),3); pond(42+(R()*20|0),8+(R()*28|0),3); }
   else if(W==='sea'){ for(let x=0;x<COLS;x++){ const shore=ROWS*.7+(n1(x,7)-.5)*12; for(let y=0;y<ROWS;y++) if(y>shore) setW(y*COLS+x); } pond(8+(R()*50|0),6+(R()*15|0),2); }
@@ -451,10 +451,26 @@ function genMap(){
   if(W!=='ocean'){
     for(let k=0;k<5;k++){ const i=randomLand(); if(i<0) break; const x=i%COLS, y=(i/COLS)|0;   // rocky outcrops
       for(let dy=-1;dy<=1;dy++) for(let dx=-2;dx<=2;dx++){ const X=x+dx,Y=y+dy; if(X<0||Y<0||X>=COLS||Y>=ROWS||Math.abs(dx)+Math.abs(dy)>2||R()<.25) continue; const j=Y*COLS+X; if(S.terr[j]===LAND){ S.terr[j]=ROCK; S.elev[j]=Math.max(S.elev[j],.55); } } }
-    for(let k=0;k<4;k++){ const i=randomLand(); if(i<0) break; S.terr[i]=CAVE;
-      const x=i%COLS, y=(i/COLS)|0; for(const [dx,dy] of [[-1,-1],[0,-1],[1,-1],[-1,0],[1,0]]){ const X=x+dx,Y=y+dy; if(X>=0&&Y>=0&&X<COLS&&Y<ROWS&&S.terr[Y*COLS+X]===LAND) S.terr[Y*COLS+X]=ROCK; } }
-    const a=randomLand(); if(a>=0) S.terr[a]=ARCH;
   }
+  addCavesArches(W);
+}
+// Every world gets a few caves (set into a small rocky hill) and natural stone arches, spread out across the map.
+// The ocean gets sea caves and a sea arch on the shore; the campus gets them out in the woods, away from buildings.
+function addCavesArches(W){
+  const spots=[], far=i=>spots.every(j=>Math.hypot(i%COLS-j%COLS,((i/COLS)|0)-((j/COLS)|0))>=12);
+  const around=(i,r,f)=>{ const x=i%COLS, y=(i/COLS)|0; for(let dy=-r;dy<=r;dy++) for(let dx=-r;dx<=r;dx++){ const X=x+dx, Y=y+dy; if(X>=0&&Y>=0&&X<COLS&&Y<ROWS&&f(Y*COLS+X)) return true; } return false; };
+  const ok=i=>{ const x=i%COLS, y=(i/COLS)|0; if(x<3||y<3||x>COLS-4||y>ROWS-3||S.terr[i]!==LAND) return false;
+    if(W==='ocean') return around(i,1,j=>S.terr[j]===WATER) && !around(i,0,j=>S.terr[j]!==LAND);            // right on the shore
+    if(around(i,1,j=>S.terr[j]===WATER||S.terr[j]===CAVE||S.terr[j]===ARCH)) return false;
+    if(W==='campus') return !S.zone[i] && S.pid[i]<0 && !around(i,3,j=>S.terr[j]===BUILD||S.zone[j]===Z_ROAD);
+    return true; };
+  const pick=()=>{ for(let k=0;k<1500;k++){ const i=R()*N|0; if(ok(i)&&far(i)) return i; } return -1; };
+  const nc=W==='ocean'||W==='campus'?2:3, na=W==='campus'?1:2;
+  for(let k=0;k<nc;k++){ const i=pick(); if(i<0) break; spots.push(i); S.terr[i]=CAVE; S.plant[i]=-1;
+    const x=i%COLS, y=(i/COLS)|0; S.elev[i]=Math.max(S.elev[i],.5);
+    for(const [dx,dy] of [[-1,-1],[0,-1],[1,-1],[-1,0],[1,0],[0,-2]]){ const X=x+dx, Y=y+dy; if(X<0||Y<0||X>=COLS||Y>=ROWS) continue; const j=Y*COLS+X;
+      if(S.terr[j]===LAND){ S.terr[j]=ROCK; S.plant[j]=-1; S.elev[j]=Math.max(S.elev[j],.55); } } }      // the rocky hill the cave is dug into
+  for(let k=0;k<na;k++){ const i=pick(); if(i<0) break; spots.push(i); S.terr[i]=ARCH; S.plant[i]=-1; }
 }
 
 // --- Nobles campus, traced from the school's 2025 campus map (nobles.edu) ----------------------
@@ -571,9 +587,11 @@ function seedCanopy(n){
       if(R()<.88){ const p=trees[R()*trees.length|0]; S.plant[i]=p.idx; S.bio[i]=.7+R()*.3; }
     } }
 }
+const floating=p=>p.aquatic&&p.kind==='algae'&&!p.shallow;   // phytoplankton and river algae drift in the water instead of rooting
 function seedRandom(p,n){
   let k=0; for(let t=0;t<8000&&k<n;t++){ const i=R()*N|0;
-    if(suitable(p,i)&&(S.plant[i]<0||p.invasive||(R()<.3&&S.plants[S.plant[i]].kind==='grass'&&p.kind!=='grass'))){ S.plant[i]=p.idx; S.bio[i]=.45; k++; } }
+    if(!suitable(p,i)) continue; const o=S.plant[i]>=0?S.plants[S.plant[i]]:null;
+    if(!o||p.invasive||(R()<.3&&o.kind==='grass'&&p.kind!=='grass')||(o!==p&&floating(o)&&!floating(p))){ S.plant[i]=p.idx; S.bio[i]=.45; k++; } }   // seaweeds and seagrasses can settle under drifting plankton
   return k;
 }
 function suitableCount(p){ let n=0; for(let i=0;i<N;i++) if(suitable(p,i)) n++; return n; }
@@ -631,6 +649,7 @@ function returnMigrant(a){ a.x=a.px=R()*COLS; a.y=a.py=ROWS-.5; a.migrating=fals
 
 // --- plants, water, decomposition, fire ---------------------------------------
 function updateCells(){
+  const {terr,moist,wdist,soil,det,poop,carr,mic,plant,rhiz,bio,elev,litter,scar,canopy}=S, plants=S.plants;   // local references: much faster in this hot loop
   const B=S.B, sun=S.sun, T=S.temp, snow=S.raining&&T<0, fall=S.season===2;
   const rainAdd=S.raining?(snow?.004:.014*(.5+B.precip)):0;
   const evap=.0011*(1+Math.max(0,T)/22)*(.4+sun)*(S.drought>0?2.2:1);
@@ -639,41 +658,41 @@ function updateCells(){
   const mTf=clamp((T+5)/25,.05,1), wTf=clamp((S.waterTemp+5)/25,.05,1);
   let msum=0, mn=0, photo=0, bioSum=0, decomp=0, soilSum=0, trees=0, landG=0;
   for(let i=0;i<N;i++){
-    const t=S.terr[i], isW=t===WATER;
+    const t=terr[i], isW=t===WATER;
     if(!isW && t!==ROCK && t!==BUILD){
-      let m=S.moist[i]+rainAdd-evap; const wd=S.wdist[i];
+      let m=moist[i]+rainAdd-evap; const wd=wdist[i];
       if(wd<=2) m=Math.max(m,.6); else if(wd<=4) m=Math.max(m,.4);
-      S.moist[i]=m<0?0:m>1?1:m; msum+=S.moist[i]; mn++; soilSum+=S.soil[i];
+      moist[i]=m<0?0:m>1?1:m; msum+=moist[i]; mn++; soilSum+=soil[i];
     }
     // decomposition: fungi & bacteria break down carrion, dung and dead plants into soil nutrients (and CO2)
-    const food=S.det[i]+S.poop[i]+S.carr[i];
+    const food=det[i]+poop[i]+carr[i];
     if(food>.001){
-      const tf=isW?wTf:mTf, mf=isW?1:clamp(S.moist[i]*2,.1,1);
-      const d=food*(.0004+(S.micOn?S.mic[i]*.012:0))*tf*mf;   // without decomposers, dead stuff piles up
-      const f=1-d/food; S.det[i]*=f; S.poop[i]*=f; S.carr[i]*=f;
-      S.soil[i]=Math.min(1,S.soil[i]+d*.35); decomp+=d;
-      if(S.micOn) S.mic[i]+=.012*Math.min(1,food)*(1-S.mic[i])*tf*mf;
+      const tf=isW?wTf:mTf, mf=isW?1:clamp(moist[i]*2,.1,1);
+      const d=food*(.0004+(S.micOn?mic[i]*.012:0))*tf*mf;   // without decomposers, dead stuff piles up
+      const f=1-d/food; det[i]*=f; poop[i]*=f; carr[i]*=f;
+      soil[i]=Math.min(1,soil[i]+d*.35); decomp+=d;
+      if(S.micOn) mic[i]+=.012*Math.min(1,food)*(1-mic[i])*tf*mf;
     }
-    if(S.micOn){ const m=S.mic[i]-.0012*S.mic[i]; S.mic[i]=m<.04?.04:m; }
-    const pi=S.plant[i];
-    if(pi<0){ if(S.rhiz[i]>=0 && t===LAND && R()<.002){ S.plant[i]=S.rhiz[i]; S.bio[i]=.1; } continue; }
-    const p=S.plants[pi];
-    const temp=p.aquatic?S.waterTemp:T-Math.max(0,S.elev[i]-.45)*22;   // mountains are colder
+    if(S.micOn){ const m=mic[i]-.0012*mic[i]; mic[i]=m<.04?.04:m; }
+    const pi=plant[i];
+    if(pi<0){ if(rhiz[i]>=0 && t===LAND && R()<.002){ plant[i]=rhiz[i]; bio[i]=.1; } continue; }
+    const p=plants[pi];
+    const temp=p.aquatic?S.waterTemp:T-Math.max(0,elev[i]-.45)*22;   // mountains are colder
     const tf=temp<p.minT?0:temp>p.maxT?.15:Math.min(1,(temp-p.minT)/8);
-    const wf=p.aquatic?1:Math.min(1,S.moist[i]/Math.max(.02,p.water));
-    const sf=.35+.65*S.soil[i];
-    let b=S.bio[i];
-    const g=p.grow*GROW_T*(p.aquatic?1:S.prod)*tf*wf*sf*sun*2*co2f*(1-S.litter[i]*.8)*(1-S.scar[i]*.45)*(1-b);
+    const wf=p.aquatic?1:Math.min(1,moist[i]/Math.max(.02,p.water));
+    const sf=.35+.65*soil[i];
+    let b=bio[i];
+    const g=p.grow*GROW_T*(p.aquatic?1:S.prod)*tf*wf*sf*sun*2*co2f*(1-litter[i]*.8)*(1-scar[i]*.45)*(1-b);
     b+=g; photo+=g; if(!p.aquatic) landG+=g;
-    const lit=b*.0003; b-=lit; S.det[i]+=lit;   // plants constantly shed leaves, stems and roots
+    const lit=b*.0003; b-=lit; det[i]+=lit;   // plants constantly shed leaves, stems and roots
     const isT=p.kind==='tree'||p.kind==='pine';
     // big trees pull a lot of nutrients out of the soil; in poor soil they slowly die back
-    S.soil[i]=Math.max(0,S.soil[i]-g*(isT?.05:.012)-(isT?b*.00004:0));
-    if(isT){ trees++; if(S.canopy[i]) S.soil[i]=Math.max(S.soil[i],.4); else if(S.soil[i]<.12 || (S.treeCount>S.treeCap && S.soil[i]<.6 && R()<.5)) b-=.0008*GROW_T; }   // too many trees for the nutrients: the weakest die back
+    soil[i]=Math.max(0,soil[i]-g*(isT?.05:.012)-(isT?b*.00004:0));
+    if(isT){ trees++; if(canopy[i]) soil[i]=Math.max(soil[i],.4); else if(soil[i]<.12 || (S.treeCount>S.treeCap && soil[i]<.6 && R()<.5)) b-=.0008*GROW_T; }   // too many trees for the nutrients: the weakest die back
     if(tf===0||wf<.25) b-=.0006*GROW_T*(p.kind==='cactus'||p.kind==='pear'?.2:p.kind==='tree'||p.kind==='pine'?.25:1);
-    if(fall && (p.kind==='tree') && !p.evergreen && R()<.03) S.det[i]+=.01;   // falling leaves
-    if(b<.02){ S.plant[i]=-1; S.det[i]+=Math.max(0,S.bio[i])*.6; S.bio[i]=0; continue; }
-    S.bio[i]=b; bioSum+=b;
+    if(fall && (p.kind==='tree') && !p.evergreen && R()<.03) det[i]+=.01;   // falling leaves
+    if(b<.02){ plant[i]=-1; det[i]+=Math.max(0,bio[i])*.6; bio[i]=0; continue; }
+    bio[i]=b; bioSum+=b;
     if(b>.5 && R()<p.spread*GROW_T*tf*wf*(p.pollen?pollF:1)) spreadPlant(i,p);
   }
   S.avgMoist=mn?msum/mn:0; S.avgSoil=mn?soilSum/mn:0;
@@ -693,6 +712,7 @@ function spreadPlant(i,p){
   if(o===p.idx) return;
   const q=S.plants[o], tree=k=>k==='tree'||k==='pine';
   if(p.invasive && !q.invasive && R()<.4){ S.plant[j]=p.idx; S.bio[j]=.1; return; }
+  if(floating(q) && p.aquatic && !floating(p) && R()<.15){ S.plant[j]=p.idx; S.bio[j]=.08; return; }   // rooted seaweed and seagrass spread across the bottom under the plankton
   if(tree(p.kind) && (q.kind==='grass'||q.kind==='flower'||(S.canopy[j]&&q.kind==='fern')) && R()<(S.canopy[j]?.3:.04)){ S.plant[j]=p.idx; S.bio[j]=.08; return; }
   if(!tree(p.kind) && !tree(q.kind) && S.bio[j]<.15 && R()<.3){ S.plant[j]=p.idx; S.bio[j]=.08; }   // grazed-down patches open up space
 }
@@ -728,6 +748,36 @@ function updateFires(){
   S.fires=next;
 }
 
+
+
+// --- hibernation: where each kind of animal spends the winter ------------------------------------
+// Bears walk to a cave (or dig a den under a tree), snakes and lizards head for rock crevices and caves,
+// tortoises use burrows, frogs bury themselves in the mud at the water's edge, and insects and worms
+// simply tuck into the soil and leaf litter where they are.
+function denStyle(sp){
+  if(sp.hibernate) return 'cave';
+  if(!sp.ecto) return 'stay';
+  const t=sp.model.t;
+  if(t==='snake'||t==='lizard') return 'crevice';
+  if(t==='tortoise') return 'burrow';
+  if(t==='frog'||t==='croc') return 'mud';
+  return 'stay';
+}
+const nearRock=j=>{ const x=j%COLS, y=(j/COLS)|0; for(const [dx,dy] of N4){ const X=x+dx, Y=y+dy; if(X>=0&&Y>=0&&X<COLS&&Y<ROWS&&S.terr[Y*COLS+X]===ROCK) return true; } return false; };
+function findDen(a,st){
+  const ok=j=>passable(a.sp,j)&&!S.flood[j];
+  let i=-1;
+  if(st==='cave'){ i=findCell(a,40,j=>S.terr[j]===CAVE&&ok(j)); if(i<0) i=findCell(a,6,j=>isTree(j)&&ok(j)); }          // no cave nearby: a den among tree roots
+  else if(st==='crevice') i=findCell(a,14,j=>(S.terr[j]===CAVE||S.terr[j]===BURROW||(S.terr[j]===LAND&&nearRock(j)))&&ok(j));
+  else if(st==='burrow') i=findCell(a,10,j=>(S.terr[j]===BURROW||S.terr[j]===CAVE)&&ok(j));
+  else if(st==='mud') i=findCell(a,12,j=>S.terr[j]===LAND&&S.wdist[j]<=1&&ok(j));
+  return i;
+}
+// Winter is coming (or here): judged by the season's temperature, not one cold night.
+function winterMode(sp,early){ const B=S.baseTemp, m=early?3:0;
+  if(sp.hibernate) return B<1+m;
+  if(sp.ecto) return B<(sp.cold?-2:4)+m;
+  return false; }
 
 // --- ice, tornadoes, floods and the campus fire truck ----------------------------
 // Ice: freezing and melting follow "degree-days", the way real lake ice does. Each day below 0 °C
@@ -800,7 +850,7 @@ function startFlood(){
 function updateFlood(){
   const F=S.floodEv; if(!F) return;
   F.t++;
-  const L=F.t<F.peak?F.t/F.peak:Math.max(0,1-(F.t-F.peak)/(F.len-F.peak)), sa=Math.sqrt(F.amp);
+  const L=F.t<F.peak?F.t/F.peak:Math.max(0,1-(F.t-F.peak)/(F.len-F.peak)), sa=Math.sqrt(F.amp); F.L=L;
   if(F.t%2===0||F.t===1){ let n=0;
     for(let i=0;i<N;i++){ if(!floodable(i)) continue;
       const reach=L*8.5*sa*(1-clamp((S.elev[i]-.12-.09*(F.amp-1))*1.5,0,.85));            // low ground near the water floods farthest; higher floods climb higher
@@ -824,6 +874,14 @@ function updateFlood(){
   }
   if(F.t>=F.len){ for(let i=0;i<N;i++) if(S.flood[i]){ S.flood[i]=0; S.mud[i]=1; S.soil[i]=Math.min(1,S.soil[i]+.05); }
     addLog(`🌊 The flood drains away after covering ${F.cells} patches of land, leaving fresh silt behind.`); S.floodEv=null; }
+}
+
+// Water level: rivers and ponds drop in a drought (and stay low for a while after) and rise in a flood.
+// This only changes how high the water looks; the flood itself is handled above.
+function updateWaterLevel(){
+  const F=S.floodEv;
+  const target=F?(F.L||0)*(.55+.3*F.amp) : S.drought>0?-1 : -(S.postDrought||0)/12*.6-Math.min(S.dryDays||0,14)*.02;
+  S.wlev+=(target-S.wlev)*(F?.06:.015);
 }
 
 // Campus fire truck: when the Nobles campus is on fire, a truck drives in along the roads and paths,
@@ -1115,6 +1173,9 @@ function act(a){
     if(d<.45){ a.gT=0; eatAt(a,i); return; }
     if(++a.gT>36){ a.bad=i; a.gT=0; a.state='wander'; a.rt=0; return; }   // can't get there (river or cliff in the way): try somewhere else
     spd=Math.min(spd,d); }
+  else if(a.state==='den'){ const i=a.denTgt, tx=(i%COLS)+.5, ty=((i/COLS)|0)+.5; dx=tx-a.x; dy=ty-a.y; const d=Math.hypot(dx,dy);
+    if(d<.35||++a.denT>TPD*3){ if(d<.35){ a.x=tx; a.y=ty; } a.denned=true; a.settled=true; a.state='dormant'; return; }   // arrived (or gave up and dug in on the way)
+    spd=Math.min(spd*(sp.ecto?.6:.85),d); }
   else if(a.state==='drink'){ if(tryDrink(a)) return; const g=waterDir(a); if(!g) a.state='wander'; else { dx=g[0]; dy=g[1]; } }
   else if(RESTING.has(a.state)||a.state==='scout'){
     const i=a.tgt, tx=(i%COLS)+.5, ty=((i/COLS)|0)+.5; dx=tx-a.x; dy=ty-a.y; const d=Math.hypot(dx,dy);
@@ -1172,7 +1233,7 @@ function updateAnimals(){
     const i=cellOf(a.x,a.y);
     // temperature: a thick coat (cold tolerance) helps in the cold but costs energy and water in the heat
     let tm=1;
-    const dormant=(sp.ecto && T<(sp.cold?-2:4)) || (sp.hibernate && S.baseTemp<1) || (sp.diapause && S.baseTemp<-4);   // insects, worms and reptiles wait out the cold; bears hibernate
+    const dormant=(sp.ecto && T<(sp.cold?-2:4)) || (sp.hibernate && S.baseTemp<1) || (sp.diapause && S.baseTemp<-4) || !!a.denned;   // a denned animal sleeps on its reserves   // insects, worms and reptiles wait out the cold; bears hibernate
     if(dormant) tm=.08*40/YEAR;   // a longer winter is survived on the same reserves
     else if(sp.habitat==='water' && !sp.cold) tm=clamp(S.waterTemp/15,.3,1);  // fish slow down in cold water
     else { if(T<5) tm+=(5-T)/25*(1-a.coat)*1.3; if(T>26) tm+=(T-26)/18*a.coat; if(T<0) tm*=.8; }
@@ -1193,8 +1254,20 @@ function updateAnimals(){
       continue;
     }
     if(a.weight>.05 && R()<.003) S.poop[i]=Math.min(3,S.poop[i]+.5);
-    if(dormant){ a.state='dormant'; continue; }
-    if(a.state==='dormant') a.rt=0;
+    const st=denStyle(sp);
+    if(st!=='stay' && sp.habitat!=='water' && sp.habitat!=='air' && winterMode(sp,true) && (a.denned||a.state==='den'||S.season>=2)){     // getting ready for winter: head to a den
+      if(!a.denned){
+        if(a.state!=='den'){ const t=findDen(a,st);
+          if(t<0){ if(dormant){ a.denned=true; a.settled=true; } }                         // nowhere better nearby: dig in right here
+          else { a.state='den'; a.denTgt=t; a.denT=0; a.settled=false; a.perch=null;
+            if(!S.denLog[sp.id]||S.day-S.denLog[sp.id]>DPS*2){ S.denLog[sp.id]=S.day; addLog(`💤 ${sp.name}s are heading to ${st==='cave'?'caves and dens':st==='crevice'?'rock crevices and caves':st==='burrow'?'burrows':'the muddy banks'} for the winter.`); } } }
+        if(a.state==='den' && !a.denned){ act(a); continue; } }
+      if(a.denned){ a.state='dormant'; a.settled=true; continue; }                          // snug in the den until spring
+    }
+    else if(a.denned){ a.denned=false; a.settled=false; a.state='wander'; a.rt=0;              // spring: wake up and come out
+      if(!S.wakeLog[sp.id]||S.day-S.wakeLog[sp.id]>DPS*2){ S.wakeLog[sp.id]=S.day; addLog(`☀️ ${sp.name}s wake up and come out of hibernation.`); } }
+    if(dormant){ a.state='dormant'; a.settled=true; continue; }
+    if(a.state==='dormant'){ a.rt=0; a.settled=false; }
     if(--a.rt<=0){ a.rt=4+(R()*4|0); think(a); }
     act(a);
     if(a.dead) continue;   // flew off to migrate
@@ -1254,8 +1327,10 @@ function sample(){
     else if(!away && S.everAlive[id] && S.extinct[id]===undefined){ S.extinct[id]=S.day; addLog('💀 '+S.def[id].name+' died out in this ecosystem.'); }
   }
   let mic=0; if(S.micOn){ for(let i=0;i<N;i++) mic+=S.mic[i]; mic/=N; }
-  S.history.push({d:S.tick/TPD,c,p:pc,co2:S.co2,o2:S.o2,mic});
-  if(S.history.length>600) S.history.shift();
+  const e={d:S.tick/TPD,c,p:pc,co2:S.co2,o2:S.o2,mic};
+  S.history.push(e); if(S.history.length>300) S.history.shift();                    // recent: 4 points a day for the last 75 days
+  S.hcnt=(S.hcnt||0)+1; S.hstep=S.hstep||1; S.histAll=S.histAll||[];                // all time: thinned out as it grows, so it never gets too big
+  if(S.hcnt%S.hstep===0){ S.histAll.push(e); if(S.histAll.length>600){ S.histAll=S.histAll.filter((_,k)=>k%2===0); S.hstep*=2; } }
   // average traits per species (for the Evolution graph)
   const acc={};
   for(const a of S.animals){ const t=acc[a.sp.id]||(acc[a.sp.id]={n:0,w:0,s:0,v:0,a:0,c:0,m:0}); const sp=a.sp;
@@ -1270,7 +1345,7 @@ function step(){
   envUpdate();
   updateCells();
   updateFires();
-  updateIce(); updateTornado(); updateFlood(); updateTruck();
+  updateIce(); updateTornado(); updateFlood(); updateTruck(); updateWaterLevel();
   updateAnimals();
   updateAir();
   S.tick++;

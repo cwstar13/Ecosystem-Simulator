@@ -20,7 +20,7 @@ let terrDirty=true;
 
 // speed slider: 0..100 maps smoothly (log scale) from 0.25× to 48×; 1× = 0.25 sim ticks per frame
 const spdT=v=>.0625*Math.pow(192,v/100);
-let speedT=.25, paused=false, tool='inspect', painting=false, hover=null, graphMode='animals', hidden=new Set(), selected=null, acc=0, frame=0;
+let speedT=.25, paused=false, tool='inspect', painting=false, hover=null, graphMode='animals', graphRange='year', hidden=new Set(), selected=null, acc=0, frame=0;
 const TOOLS=[['inspect','🔍 Inspect'],['plant','🌱 Plant'],['raise','⛰️ Mountain'],['lower','🏞️ Valley'],['rock','🪨 Rock'],['cave','🕳️ Cave'],['arch','🌉 Arch'],['litter','🗑️ Litter'],['erase','🧽 Clean up'],['fire','🔥 Fire']];
 const TOOL_HINT={inspect:'Click an animal to follow it, or any spot to read its soil, water and temperature.',
   plant:'Click or drag to plant the plant chosen below on empty ground. It won\'t replace trees or other plants, and only grows where it can (land vs. water).',
@@ -34,11 +34,12 @@ const TOOL_HINT={inspect:'Click an animal to follow it, or any spot to read its 
   fire:'Click to start a fire. It spreads through dry plants; wet ground and rain slow it.'};
 
 // --- geometry -----------------------------------------------------------------------
-function lift(i){ const t=S.terr[i]; if(!TILT) return 0; if(t===WATER) return LIFT*.05;
+const wLift=()=>LIFT*.05+clamp(S.wlev||0,-1,1.6)*3.2;   // the water surface rises in a flood and drops in a drought
+function lift(i){ const t=S.terr[i]; if(!TILT) return 0; if(t===WATER) return wLift();
   const l=S.elev[i]*LIFT+(t===ROCK?4:t===BUILD?S.bh[i]:0);
   if(t===BUILD) return l;                                       // banks just in front of water stay low, so they can't hide a narrow stream
-  if(i>=COLS && S.terr[i-COLS]===WATER) return Math.min(l,LIFT*.05+2.5);
-  if(i>=2*COLS && S.terr[i-2*COLS]===WATER) return Math.min(l,LIFT*.05+2.5+CY*.8);
+  if(i>=COLS && S.terr[i-COLS]===WATER) return Math.min(l,Math.max(wLift(),LIFT*.05)+2.5);
+  if(i>=2*COLS && S.terr[i-2*COLS]===WATER) return Math.min(l,Math.max(wLift(),LIFT*.05)+2.5+CY*.8);
   return l; }
 const groundY=(x,y)=>TOP+(y+.5)*CY-lift(cellOf(clamp(x,0,COLS-.01),clamp(y,0,ROWS-.01)));
 function screenToCell(sx,sy){
@@ -57,6 +58,7 @@ function cellColor(i){
   if(t===WATER){
     c=mix([66,134,196],[26,72,138],Math.min(S.ldist[i],9)/9); if(S.ldist[i]===1) c=mix(c,[110,170,190],.35); c=c.map(v=>v*(.97+NOISE[i]*.06));
     const pi=S.plant[i]; if(pi>=0){ const p=S.plants[pi]; if(p.kind!=='kelp') c=mix(c,p.color,S.bio[i]*.5); }
+    if((S.wlev||0)<-.3 && S.ldist[i]===1) c=mix(c,[132,110,82],clamp((-S.wlev-.3)*1.1,0,.7));   // in a drought the edges dry out into mud
     if(frozen(i)){ c=mix(c,[206,226,240],.82); if(S.raining&&S.temp<0) c=mix(c,[244,247,250],.6); c=c.map(v=>v*(.98+NOISE[i]*.04)); }   // a frozen top layer
     return c;
   }
@@ -90,6 +92,31 @@ function cellColor(i){
   if(TILT && t!==WATER){ const x=i%COLS; if(x>0){ const sl=(e-S.elev[i-1])*3.2; c=c.map(v=>v*(1+clamp(sl,-.35,.35))); } }
   return c;
 }
+// --- caves and stone arches ----------------------------------------------------
+const rockSprites={};
+function rockStyle(){ const k=S.key; return k==='desert'?{c:[188,118,76],d:[132,74,48],top:null}:k==='arctic'?{c:[132,138,146],d:[88,94,102],top:'#f4f7fa'}:k==='rainforest'?{c:[112,108,92],d:[70,68,58],top:'#4f7f36'}:k==='ocean'?{c:[150,138,120],d:[100,90,78],top:null}:{c:[140,132,120],d:[92,86,78],top:'#5f8a3c'}; }
+function rockSprite(kind){
+  const st=rockStyle(), key=kind+S.key; if(rockSprites[key]) return rockSprites[key];
+  const C=v=>rgb(v), sh=(v,f)=>rgb(v.map(x=>clamp(x*f,0,255)));
+  return rockSprites[key]=mkCanvas(64,kind==='arch'?58:46,g=>{
+    if(kind==='cave'){
+      const blob=(x,y,rx,ry,f)=>{ g.fillStyle=sh(st.c,f); E(g,x,y,rx,ry); g.fill(); g.strokeStyle=sh(st.d,.9); g.lineWidth=.8; g.stroke(); };
+      blob(32,26,28,17,.9); blob(16,30,13,11,1); blob(48,29,14,12,.95); blob(32,16,17,12,1.08); blob(22,20,10,8,1.12); blob(42,19,10,8,1.02);   // a rocky hill
+      if(st.top){ g.fillStyle=st.top; E(g,32,9,13,4.5); g.fill(); E(g,21,14,6,2.5); g.fill(); E(g,44,13,6,2.5); g.fill(); }              // moss or snow on top
+      const gr=g.createRadialGradient(32,44,2,32,40,16); gr.addColorStop(0,'#050403'); gr.addColorStop(1,'#2a221c');
+      g.fillStyle=gr; g.beginPath(); g.moveTo(19,45); g.quadraticCurveTo(19,25,32,24); g.quadraticCurveTo(45,25,45,45); g.closePath(); g.fill();   // the dark mouth
+      g.strokeStyle=sh(st.d,.75); g.lineWidth=1.6; g.beginPath(); g.moveTo(19,45); g.quadraticCurveTo(19,25,32,24); g.quadraticCurveTo(45,25,45,45); g.stroke();
+      g.fillStyle=sh(st.c,1.05); for(const [x,y,r] of [[15,43,4],[50,43,4.5],[26,45,2.2],[40,45,2.5]]){ E(g,x,y,r,r*.6); g.fill(); } }
+    else {
+      const body=new Path2D(); body.moveTo(6,57); body.lineTo(9,22); body.quadraticCurveTo(10,5,32,4); body.quadraticCurveTo(54,5,55,22); body.lineTo(58,57); body.lineTo(45,57);
+      body.lineTo(44,32); body.quadraticCurveTo(43,17,32,17); body.quadraticCurveTo(21,17,20,32); body.lineTo(19,57); body.closePath();
+      const gr=g.createLinearGradient(0,0,64,0); gr.addColorStop(0,sh(st.c,1.12)); gr.addColorStop(.6,sh(st.c,.98)); gr.addColorStop(1,sh(st.c,.78));
+      g.fillStyle=gr; g.fill(body); g.strokeStyle=sh(st.d,.85); g.lineWidth=1.1; g.stroke(body);
+      g.save(); g.clip(body); g.strokeStyle=sh(st.d,1.05); g.globalAlpha=.55; g.lineWidth=.8;                      // layers in the rock
+      for(let y=10;y<57;y+=5.5){ g.beginPath(); g.moveTo(0,y); g.quadraticCurveTo(32,y+2.5,64,y-1); g.stroke(); } g.restore();
+      if(st.top){ g.fillStyle=st.top; g.beginPath(); g.moveTo(14,9); g.quadraticCurveTo(32,1,50,9); g.quadraticCurveTo(32,6,14,9); g.fill(); } }
+  }); }
+
 // --- flames, tornado funnel and fire truck ------------------------------------
 function flameShape(g,x,y,w,h,s){ g.beginPath(); g.moveTo(x-w,y); g.quadraticCurveTo(x-w*1.05,y-h*.45,x+s,y-h); g.quadraticCurveTo(x+w*1.05,y-h*.45,x+w,y); g.closePath(); g.fill(); }
 function drawFlame(g,x,y,h,seed){
@@ -133,7 +160,12 @@ function drawTruck(g,x,gy,T){
 function drawTerrain(){
   const g=tctx; g.clearRect(0,0,W,H);
   g.fillStyle=TILT?'#2a2f2a':'#222'; g.fillRect(0,0,W,H);
-  for(let y=0;y<ROWS;y++) for(let x=0;x<COLS;x++){
+  const tuftD=[], tuftL=[], rip=[];   // grass blades and ripples are collected per row and drawn in one go (much faster than one by one)
+  const flushRow=()=>{
+    if(tuftD.length){ g.lineWidth=.9; g.strokeStyle='rgba(20,40,10,.38)'; g.beginPath(); for(let k=0;k<tuftD.length;k+=4){ g.moveTo(tuftD[k],tuftD[k+1]); g.lineTo(tuftD[k+2],tuftD[k+3]); } g.stroke();
+      g.strokeStyle='rgba(235,240,190,.22)'; g.beginPath(); for(let k=0;k<tuftL.length;k+=4){ g.moveTo(tuftL[k],tuftL[k+1]); g.lineTo(tuftL[k+2],tuftL[k+3]); } g.stroke(); tuftD.length=0; tuftL.length=0; }
+    if(rip.length){ g.strokeStyle='rgba(255,255,255,.35)'; g.lineWidth=1; g.beginPath(); for(let k=0;k<rip.length;k+=2){ g.moveTo(rip[k]+2,rip[k+1]); g.lineTo(rip[k]+8,rip[k+1]); } g.stroke(); rip.length=0; } };
+  for(let y=0;y<ROWS;y++){ if(y) flushRow(); for(let x=0;x<COLS;x++){
     const i=y*COLS+x;
     if(S.terr[i]===BUILD){ g.fillStyle='#4e524a'; g.fillRect(x*CW,TOP+y*CY-(TILT?S.elev[i]*LIFT:0),CW+.6,CY+.6); continue; }
     const l=lift(i), y0=TOP+y*CY-l, c=cellColor(i);
@@ -151,14 +183,12 @@ function drawTerrain(){
     const pi=S.plant[i];
     if(pi>=0 && t===LAND){ const p=S.plants[pi]; if((p.kind==='grass'||p.kind==='cane') && S.bio[i]>.35){
         const h=2+S.bio[i]*3, o=(i*7)%5, bl=[[2+o,2,-1,1],[5+o*.4,3,.6,.8],[7-o*.5,3,1,1],[10-o*.3,1,-.5,.7]];
-        g.lineWidth=.9; g.strokeStyle=rgb(mix(c,[20,40,10],.38)); g.beginPath(); for(const [bx,by,lean,hh] of bl){ g.moveTo(x*CW+bx,cy+by); g.lineTo(x*CW+bx+lean,cy+by-h*hh); } g.stroke();
-        g.strokeStyle=rgb(mix(c,[235,240,190],.22)); g.beginPath(); for(const [bx,by,lean,hh] of bl){ g.moveTo(x*CW+bx+lean*.6,cy+by-h*hh*.6); g.lineTo(x*CW+bx+lean,cy+by-h*hh); } g.stroke(); } }
+        for(const [bx,by,lean,hh] of bl){ tuftD.push(x*CW+bx,cy+by,x*CW+bx+lean,cy+by-h*hh); tuftL.push(x*CW+bx+lean*.6,cy+by-h*hh*.6,x*CW+bx+lean,cy+by-h*hh); } } }
     if(t===ROCK){ g.fillStyle='rgba(255,255,255,.14)'; g.fillRect(x*CW,y0,CW,2); if(NOISE[i]>.6){ g.strokeStyle='rgba(40,35,30,.3)'; g.lineWidth=.6; g.beginPath(); const o=(NOISE[i]-.6)*15; g.moveTo(x*CW+2+o,y0+2); g.lineTo(x*CW+4+o,y0+5); g.lineTo(x*CW+3+o,y0+7); g.stroke(); } }
     else if(t===LAND && !S.fire[i] && NOISE[i]>.9 && S.plant[i]<0){ g.fillStyle=rgb(mix(c,[90,85,80],.45)); E(g,x*CW+3+NOISE[i]*5,cy+2,1.2,.8); g.fill(); }   // pebble
-    if(t===WATER && !frozen(i) && ((i*13+((frame/40)|0))%11===0)){ g.strokeStyle='rgba(255,255,255,.35)'; g.lineWidth=1; g.beginPath(); g.moveTo(x*CW+2,cy); g.lineTo(x*CW+8,cy); g.stroke(); }
+    if(t===WATER && !frozen(i) && ((i*13+((frame/40)|0))%11===0)) rip.push(x*CW,cy);
     if(t===WATER && S.dam[i] && S.wdist[i]===0 && S.ldist[i]===1){ g.strokeStyle='#6b4a2e'; g.lineWidth=1.6; g.beginPath(); g.moveTo(x*CW+1,cy-1); g.lineTo(x*CW+11,cy+1); g.moveTo(x*CW+2,cy+2); g.lineTo(x*CW+10,cy-2); g.stroke(); }
     if(t===BURROW){ g.fillStyle='#8a6a48'; E(g,cx,cy+1,4.5,2.6); g.fill(); g.fillStyle='#2a1c12'; E(g,cx,cy+.5,2.4,1.4); g.fill(); }
-    if(t===CAVE){ g.fillStyle='#7a7068'; E(g,cx,cy-1,6,5); g.fill(); g.fillStyle='#16110e'; g.beginPath(); g.ellipse(cx,cy+2,3.2,4,0,Math.PI,0); g.fill(); }
     if(S.litter[i]>.05){ g.fillStyle='rgba(238,238,242,.95)'; g.fillRect(x*CW+2,cy+1,2.4,1.6); if(S.litter[i]>.4){ g.fillStyle='#4a8ad0'; g.fillRect(x*CW+7,cy-2,1.6,2.6); } }
     if(S.carr[i]>.15){ g.fillStyle='#7a2e22'; E(g,cx-1,cy+1,2.6,1.5); g.fill(); }
     if(S.bones[i]>.1){ g.fillStyle='#f4f1e6'; g.fillRect(x*CW+3,cy+2,5,1); g.fillRect(x*CW+3,cy+1,1,1); g.fillRect(x*CW+7,cy+3,1,1); }
@@ -168,7 +198,8 @@ function drawTerrain(){
     if(t===WATER && frozen(i) && NOISE[i]>.55){ g.strokeStyle='rgba(255,255,255,.55)'; g.lineWidth=.6; g.beginPath(); const o=(NOISE[i]-.55)*14;
       g.moveTo(x*CW+1+o*.4,cy-1); g.lineTo(x*CW+5+o*.3,cy+1); g.lineTo(x*CW+CW-2,cy-.5); g.stroke(); }                 // cracks in the ice
     if(S.flood[i] && ((i*7+((frame/30)|0))%5===0)){ g.strokeStyle='rgba(225,240,245,.5)'; g.lineWidth=.8; g.beginPath(); g.moveTo(x*CW+2,cy+1); g.lineTo(x*CW+7,cy+1); g.stroke(); }
-  }
+  } }
+  flushRow();
   terrDirty=false;
 }
 
@@ -316,10 +347,20 @@ function stuUpdate(){ const now=performance.now(), dt=Math.min(.1,(now-(STU.last
     if(d<=v){ s.x=tx; s.y=ty; s.pi++; if(s.pi>=s.path.length-1){ s.inside=true; s.wait=day?2+Math.random()*6:0; } }
     else { s.x+=dx/d*v; s.y+=dy/d*v; } s.ph+=dt*6; }
 }
+// The ground and everything that doesn't move (plants, buildings, caves) are only rebuilt when the
+// simulation has moved on a few hours, instead of every frame. Animals, flames and the truck are drawn every frame.
+let staticItems=[], lastTerrTick=-99, lastTerrFrame=-99;
 function render(frac){
-  if(terrDirty || frame%4===0) drawTerrain();
+  if(terrDirty || (frame-lastTerrFrame>=3 && (Math.abs(S.tick-lastTerrTick)>=3 || (!paused && frame-lastTerrFrame>=24)))){
+    drawTerrain(); staticItems=buildStatic(); lastTerrTick=S.tick; lastTerrFrame=frame; }
   ctx.clearRect(0,0,W,H);
   ctx.drawImage(terrCv,0,0,W,H);
+  const items=staticItems.slice();
+  dynamicItems(items,frac);
+  items.sort((a,b)=>a.y-b.y);
+  drawItems(items);
+}
+function buildStatic(){
   const items=[], season=S.season, snow=S.baseTemp<0;
   for(let i=0;i<N;i++){
     const pi=S.plant[i];
@@ -332,10 +373,14 @@ function render(frac){
       const x=(i%COLS+.3)*CW, gy=TOP+(((i/COLS)|0)+.8)*CY-lift(i); items.push({y:gy,s:mushroom,x,w:7,a:1,sq:true}); }
     if(S.terr[i]===BUILD){ const fy=TOP+(((i/COLS)|0)+1)*CY-(TILT?S.elev[i]*LIFT:0); items.push({y:fy-.02,bld:i});
       if(S.towers && S.towers.includes(i)){ const y0=TOP+((i/COLS)|0)*CY-lift(i); items.push({y:fy-.01,tower:true,x:(i%COLS+.5)*CW,top:y0+CY*.6}); } }
-    if(S.terr[i]===ARCH){ const x=(i%COLS+.5)*CW, gy=TOP+(((i/COLS)|0)+.8)*CY-lift(i); items.push({y:gy,arch:true,x}); }
+    if(S.terr[i]===ARCH||S.terr[i]===CAVE){ const x=(i%COLS+.5)*CW, gy=TOP+(((i/COLS)|0)+.85)*CY-lift(i); items.push({y:gy,arch:S.terr[i]===ARCH,cave:S.terr[i]===CAVE,x}); }
   }
+  items.sort((a,b)=>a.y-b.y);
+  return items;
+}
+function dynamicItems(items,frac){
   for(const a of S.animals){
-    const sp=a.sp; if(a.state==='dormant' && a!==S.follow) continue;
+    const sp=a.sp; if(a.state==='dormant' && a!==S.follow && (sp.swarm||sp.habitat==='water')) continue;   // insects tuck into the soil; fish rest under the water
     let x=(a.px+(a.x-a.px)*frac), y=(a.py+(a.y-a.py)*frac);
     let s=clamp(9+Math.log10(a.weight*1000)*5,9,44)*(TILT?1:1.05)*(DRAW_SCALE[sp.id]||1);
     let sx=x*CW, gy=groundY(x,y);
@@ -361,7 +406,8 @@ function render(frac){
   if(S.tornado){ const T=S.tornado, X=T.px+(T.x-T.px)*frac, Y=T.py+(T.y-T.py)*frac; items.push({y:2e6,torn:1,x:X*CW,gy:groundY(X,Y)}); }   // drawn on top of everything so trees don't hide it
   if(S.truck){ const T=S.truck, X=T.px+(T.x-T.px)*frac, Y=T.py+(T.y-T.py)*frac; items.push({y:groundY(X,Y)-CY*.5,truck:T,x:X*CW,gy:groundY(X,Y)-CY*.5}); }
   for(const s of STU.list){ if(s.inside) continue; const x=s.x+s.ox, y=s.y+s.oy; items.push({y:groundY(x,y),stu:s,x:x*CW,gy:groundY(x,y)}); }
-  items.sort((p,q)=>p.y-q.y);
+}
+function drawItems(items){
   for(const it of items){
     if(it.stu){ const s=it.stu, dw=24, dh=dw*.75; if(S.vis<.3) continue; ctx.fillStyle='rgba(0,0,0,.18)'; E(ctx,it.x,it.gy,dw*.16,dw*.05); ctx.fill();
       ctx.globalAlpha=clamp((S.vis-.3)*4,0,1); ctx.drawImage(studentSprite(s.k,(s.ph|0)&1,s.face<0),it.x-dw/2,it.gy-dh*44/48,dw,dh); ctx.globalAlpha=1; continue; }
@@ -371,7 +417,7 @@ function render(frac){
     if(it.flame!==undefined){ drawFlame(ctx,it.x,it.y,it.h,it.flame); continue; }
     if(it.torn){ drawTornado(ctx,it.x,it.gy); continue; }
     if(it.truck){ drawTruck(ctx,it.x,it.gy,it.truck); continue; }
-    if(it.arch){ ctx.strokeStyle='#8a7560'; ctx.lineWidth=3; ctx.beginPath(); ctx.arc(it.x,it.y,5.5,Math.PI,0); ctx.stroke(); ctx.strokeStyle='#a89078'; ctx.lineWidth=1.2; ctx.beginPath(); ctx.arc(it.x,it.y-1,5.5,Math.PI*1.1,Math.PI*1.6); ctx.stroke(); continue; }
+    if(it.arch||it.cave){ const s=rockSprite(it.arch?'arch':'cave'), w=CW*(it.arch?2.9:3.6), h=w*s.height/s.width; ctx.drawImage(s,it.x-w/2,it.y-h*.94,w,h); continue; }
     if(it.s){ const w=it.w, jg=it.jg||0, h=it.sq?w:w*(40+jg)/32; ctx.globalAlpha=it.a; ctx.drawImage(it.s,it.x-w/2,it.y-h*(it.sq?.95:(38+jg)/(40+jg)),w,h); ctx.globalAlpha=1; continue; }
     const a=it.an, sp=a.sp, dw=it.sz*1.45, dh=dw*.75;
     let y=it.gy;
@@ -383,7 +429,10 @@ function render(frac){
       ctx.fillStyle='rgba(0,0,0,.16)'; E(ctx,it.x,it.gy,dw*.22,dw*.07); ctx.fill(); }
     else if(!water&&!swim&&!hang){ ctx.fillStyle='rgba(0,0,0,.2)'; E(ctx,it.x,y,dw*.26,dw*.08); ctx.fill(); }
     if(water && sp.habitat==='water') ctx.globalAlpha=onIce?.3:.82;          // fish under the ice are only faintly visible
-    if(a.state==='dormant') ctx.globalAlpha=.4;
+    const sleep=a.state==='dormant', inCave=sleep&&a.denned&&S.terr[cellOf(a.x,a.y)]===CAVE;
+    if(sleep){ ctx.globalAlpha=inCave?.85:.7;
+      if(inCave){ const ci=cellOf(a.x,a.y); it.x=(ci%COLS+.5)*CW+((a.id*37)%7-3)*1.3; y=TOP+(((ci/COLS)|0)+.82)*CY-lift(ci); }   // curled up in the cave mouth
+      else if(a.denned && denStyle(sp)==='mud'){ ctx.fillStyle='#6b5238'; E(ctx,it.x,y-1,dw*.3,dw*.12); ctx.fill(); ctx.globalAlpha=.45; } }   // buried in the mud
     if(hang){ const ti=cellOf(a.x,a.y), p=S.plants[S.plant[ti]], jg=p.jungle||0, tw=p.tall?CW*3:CW*2.3, tgy=TOP+(((ti/COLS)|0)+.75)*CY-lift(ti);
       const bs=.55+.45*Math.round(S.bio[ti]*2)/2;   // smaller trees are drawn smaller
       const trunkH=(16+jg)*bs/32*tw, tx=(ti%COLS+.5)*CW, ty=tgy-trunkH*.5+dh*.5;   // cling halfway up the bare trunk
@@ -393,14 +442,18 @@ function render(frac){
       g.addColorStop(0,'rgba(94,65,44,0)'); g.addColorStop(.25,'rgba(94,65,44,1)'); g.addColorStop(.75,'rgba(94,65,44,1)'); g.addColorStop(1,'rgba(94,65,44,0)');
       ctx.fillStyle=g; ctx.fillRect(a.hx-bw/2,cy-L,bw,2*L); ctx.fillStyle='rgba(60,40,26,.5)'; ctx.fillRect(a.hx-bw*.15,cy-L*.6,Math.max(.6,bw*.18),L*1.2); }
     else if(a.perch==='tree') y-=CY*1.6+8;                                      // up in the tree
-    else if(a.settled && hides(S.terr[cellOf(a.x,a.y)])) ctx.globalAlpha=.35;  // tucked inside a cave or burrow
+    else if(a.settled && !sleep && hides(S.terr[cellOf(a.x,a.y)])) ctx.globalAlpha=.35;  // tucked inside a cave or burrow
     a.wasHang=hang;
     const img=animalSprite(sp,it.f,hang?a.id%2===1:a.face<0,sp.arboreal&&!hang);
     if(swim){ const wl=y-dh*.08;   // waterline: legs and belly are under water
       ctx.save(); ctx.beginPath(); ctx.rect(it.x-dw,wl-dh*2,dw*2,dh*2); ctx.clip(); ctx.drawImage(img,it.x-dw/2,y-dh*44/48+dh*.3,dw,dh); ctx.restore();
       ctx.strokeStyle='rgba(230,245,255,.7)'; ctx.lineWidth=1; E(ctx,it.x,wl,dw*.3,dw*.07); ctx.stroke(); }
+    else if(sleep){ const sw=dw*(inCave?.62:1), sh=dh*(inCave?.62:.85); ctx.drawImage(animalSprite(sp,0,a.face<0),it.x-sw/2,y-sh*44/48,sw,sh); }   // lying still
     else ctx.drawImage(img,it.x-dw/2,y-dh*44/48+(water?dh*.15:0),dw,dh);
     ctx.globalAlpha=1;
+    if(sleep && (a.denned||a.weight>.3)){ const ph=((frame*.012+a.id*.29)%1);                // floating "z z" while it sleeps
+      ctx.fillStyle=`rgba(255,255,255,${(.9*(1-ph)).toFixed(2)})`; ctx.font=`700 ${Math.round(7+ph*4)}px system-ui,sans-serif`; ctx.fillText('z',it.x+dw*.18+ph*5,y-dh*.55-ph*10);
+      ctx.font='700 6px system-ui,sans-serif'; ctx.fillStyle=`rgba(255,255,255,${(.6*(1-ph)).toFixed(2)})`; ctx.fillText('z',it.x+dw*.12+ph*3,y-dh*.4-ph*6); }
     if(a===S.follow){ ctx.strokeStyle='#ffd23f'; ctx.lineWidth=2; E(ctx,it.x,it.gy,dw*.42+3,dw*.16+2); ctx.stroke();
       if(a.tgt && typeof a.tgt==='object' && !a.tgt.dead){ ctx.setLineDash([3,3]); ctx.strokeStyle=a.state==='flee'?'#ff6b6b':'#ffd23f'; ctx.beginPath(); ctx.moveTo(it.x,y-dh*.4); ctx.lineTo(a.tgt.x*CW,groundY(a.tgt.x,a.tgt.y)-8); ctx.stroke(); ctx.setLineDash([]); }
       ctx.font='600 11px system-ui,sans-serif'; const tw=ctx.measureText(a.name).width, ly=y-dh-4;
@@ -425,8 +478,13 @@ function render(frac){
 function lineColor(c){ const v=toArr(c), l=(v[0]*.3+v[1]*.59+v[2]*.11)/255; return l>.72?rgb(mix(v,[60,60,60],.45)):rgb(v); }
 const plantCss=p=>rgb(p.kind==='grass'||p.kind==='algae'?mix(p.color,[0,0,0],.1):p.color);
 const TRAIT_COLORS=['#7a5a3a','#d0533b','#3b82c4','#a03ab0','#2aa0a0','#6a8a2a'];
+const RANGES={week:7,season:DPS,year:YEAR};
+function graphData(src){   // the samples for the chosen time range
+  const now=S.tick/TPD;
+  if(graphRange==='all'){ const a=(S.histAll||[]).slice(); const last=src[src.length-1]; if(last&&(!a.length||a[a.length-1].d<last.d)) a.push(last); return a; }
+  const from=now-RANGES[graphRange]; return src.filter(e=>e.d>=from); }
 function drawGraph(){
-  const h=S.history, g=gctx, L=40, T=8, PW=GW-L-44, PH=GH-T-22;
+  const h=graphData(S.history), g=gctx, L=40, T=8, PW=GW-L-44, PH=GH-T-22;
   g.clearRect(0,0,GW,GH);
   if(h.length<2) return;
   const d0=h[0].d, d1=h[h.length-1].d, span=Math.max(1,d1-d0), X=d=>L+(d-d0)/span*PW;
@@ -479,6 +537,7 @@ $('legend').onclick=e=>{
   const all=e.target.closest('[data-all]');
   if(all){ for(const id of legendIds) all.dataset.all==='1'?hidden.delete(id):hidden.add(id); buildLegend(); drawGraph(); return; }
   const sp=e.target.closest('span[data-id]'); if(!sp) return; const id=sp.dataset.id; hidden.has(id)?hidden.delete(id):hidden.add(id); buildLegend(); drawGraph(); };
+document.querySelectorAll('#gRange .btn').forEach(b=>b.onclick=()=>{ graphRange=b.dataset.r; document.querySelectorAll('#gRange .btn').forEach(x=>x.classList.toggle('on',x===b)); drawGraph(); });
 for(const [id,mode] of [['gAnimals','animals'],['gPlants','plants'],['gAir','air'],['gEvo','evo']])
   $(id).onclick=()=>{ graphMode=mode; document.querySelectorAll('#gModes .btn').forEach(b=>b.classList.toggle('on',b.id===id)); buildLegend(); drawGraph(); };
 
@@ -494,7 +553,7 @@ function updateBiomeCard(){
     bar('Precipitation',B.precip,Math.round(B.precip*100)+'%','#4a90c8')+
     bar('Sunlight',B.sun,Math.round(B.sun*100)+'%','#e0b43a')+
     bar('Soil richness',B.soil,Math.round(B.soil*100)+'%','#8a6a44')+
-    `<div class="muted" style="font-size:12px;margin:6px 0 8px">Right now: ${S.temp.toFixed(0)}°C (${F(S.temp)}°F), ground moisture ${Math.round(S.avgMoist*100)}%, sunlight ${Math.round(S.sun*100)}%</div>`+
+    `<div class="muted" style="font-size:12px;margin:6px 0 8px;display:grid;grid-template-columns:1.3fr 1fr 1fr;gap:4px;font-variant-numeric:tabular-nums;line-height:1.35"><div style="white-space:nowrap">Right now<br><b>${S.temp.toFixed(0)}°C (${F(S.temp)}°F)</b></div><div style="white-space:nowrap">Ground moisture<br><b>${Math.round(S.avgMoist*100)}%</b></div><div style="white-space:nowrap">Sunlight<br><b>${Math.round(S.sun*100)}%</b></div></div>`+   // fixed layout, so the panel never jumps when a number gets longer
     `<div class="sub">Air & nutrients</div>`+
     bar('CO₂',S.co2/1000,Math.round(S.co2)+' ppm',S.co2>600?'#b8442a':'#7a5a3a')+
     bar('O₂',(S.o2-15)/7,S.o2.toFixed(2)+'%',S.o2<18?'#b8442a':'#3b82c4')+
@@ -695,10 +754,15 @@ cv.addEventListener('pointerup',()=>{ painting=false; });
 cv.addEventListener('pointerleave',()=>{ hover=null; });
 
 // --- main loop -----------------------------------------------------------------------------
-function loop(){
-  if(!paused){ acc+=speedT; const t0=performance.now(); while(acc>=1){ step(); acc-=1; if(performance.now()-t0>30){ acc%=1; break; } } }
+// Timing: the simulation speed follows real time (so a 120 Hz screen doesn't run it twice as fast),
+// and the map is drawn at most 30 times a second, or about 7 times a second while paused and untouched.
+let lastT=0, lastR=0;
+function loop(now){
+  const dt=lastT?Math.min(100,now-lastT):16.7; lastT=now;
+  if(!paused){ acc+=speedT*dt/16.67; const t0=performance.now(); while(acc>=1){ step(); acc-=1; if(performance.now()-t0>14){ acc%=1; break; } } }   // at top speed, stop after 14 ms so the computer gets a break } }
   if(painting && hover && (tool==='raise'||tool==='lower')){ paintAt(tool,hover.x,hover.y,0); terrDirty=true; }
-  render(paused?1:clamp(acc,0,1));
+  const idle=paused && !hover && !painting && !S.follow;
+  if(now-lastR>=(idle?140:31) || terrDirty){ render(paused?1:clamp(acc,0,1)); lastR=now; }
   frame++;
   if(frame%8===0){ updateClock(); updateCounts(); if(S.follow) renderFollow(false); }
   if(frame%15===0){ drawGraph(); updateBiomeCard(); updateLog(); if(selected && frame%45===0) showDetail(); }
