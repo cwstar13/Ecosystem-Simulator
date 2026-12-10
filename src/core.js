@@ -55,7 +55,7 @@ plains:{name:'Plains',temp:14,tempAmp:12,precip:.45,sun:.75,soil:.8,coat:.4,
    note:'Feral hogs root up soil, eat almost anything (even mice and worms), and breed fast. Nothing here can take down an adult.'}]
 },
 
-desert:{name:'Desert',temp:27,tempAmp:9,precip:.12,sun:1,soil:.25,coat:.15,
+desert:{name:'Desert',temp:27,tempAmp:9,precip:.12,sun:1,soil:.25,coat:.15,seedBank:true,
  seasonPrecip:[1,.6,.8,1.4],seasonSun:[1,1,.9,.8],ground:[226,200,140],water:'oasis',
  desc:'Hot and dry with poor, sandy soil. Water is the limiting resource, so life crowds around the oases.',
  micro:{id:'microbes',name:'Desert fungi & bacteria',on:true},
@@ -334,7 +334,8 @@ function dailyFood(o,M){
 function applyReal(o){
   if(o.unique){ o.real={}; o.rep=1; o.fish=false; o.swarm=false; o.mass=(o.weight[0]+o.weight[1])/2; o.mature=0; o.maxAge=1e9; o.per=0; o.born=[]; o.gap=YEAR; o.eatKg=o.eatKgGame; o.eatHow='set for the game: he eats a lot'; return; }
   const r=(typeof REAL!=='undefined'&&REAL[o.id])||{};
-  o.real=r; o.rep=r.rep||1; o.fish=!!r.fish;
+  o.real=r; o.rep=r.rep||1; o.fish=!!r.fish; o.wetFood=r.wet||0;   // share of its water that comes from its food
+  if(r.wet>=1) o.drinks=false;                                       // never needs to drink at all
   o.mass=(o.weight[0]+o.weight[1])/2;
   o.swarm = !!r.swarm || r.mat===undefined;        // swarms keep the simple breeding rules
   if(o.swarm){ o.mature=Math.max(2,Math.round(o.mature*YEAR/40)); o.maxAge=Math.round(o.maxAge*YEAR/40); }   // swarm settings were tuned for a 40-day year
@@ -360,14 +361,14 @@ function newWorld(key){
      micOn:!!B.micro.on,
      terr:new Uint8Array(N), elev:new Float32Array(N), plant:new Int16Array(N).fill(-1), bio:new Float32Array(N),
      soil:new Float32Array(N), moist:new Float32Array(N), litter:new Float32Array(N), bones:new Float32Array(N),
-     poop:new Float32Array(N), carr:new Float32Array(N), det:new Float32Array(N), mic:new Float32Array(N), dam:new Uint8Array(N),
+     poop:new Float32Array(N), carr:new Float32Array(N), det:new Float32Array(N), mic:new Float32Array(N), dam:new Uint8Array(N), lowW:new Uint8Array(N), wasTree:new Uint8Array(N),
      fire:new Uint8Array(N), burnt:new Float32Array(N), rhiz:new Int16Array(N).fill(-1), torn:new Float32Array(N), flood:new Uint8Array(N), mud:new Float32Array(N), scar:new Float32Array(N),
      wdist:new Int16Array(N), ldist:new Int16Array(N), zone:new Uint8Array(N), bh:new Uint8Array(N), pid:new Int16Array(N).fill(-1), places:[], canopy:new Uint8Array(N),
      fires:[], history:[], counts:{}, pcounts:{}, rain:{start:0,len:0}, raining:false, drought:0, storm:0,
      introduced:{}, extinct:{}, everAlive:{}, deaths:{}, log:[], follow:null, distDirty:false, avgMoist:.5,
      co2:420, o2:20.95, sealed:false, climate:0, poll:0, flux:{photo:0,resp:0,decomp:0,fire:0,presp:0},
      away:{}, thist:{}, base:{}, damCount:0, burrowCount:0, avgSoil:0,
-     prod:(typeof PROD!=='undefined'&&PROD[key])||1, kstat:{}, fireDebt:0, burnedYr:0, annG:0, yrStats:[], ice:0, tornado:null, floodEv:null, truck:null, truckWait:0, denLog:{}, wakeLog:{}, wlev:0};
+     prod:(typeof PROD!=='undefined'&&PROD[key])||1, kstat:{}, fireDebt:0, burnedYr:0, annG:0, yrStats:[], ice:0, tornado:null, floodEv:null, truck:null, truckWait:0, denLog:{}, wakeLog:{}, wlev:0, soak:0, dams:[], nests:[]};
   indexDefs(); genMap(); computeDist(); seedPlants();
   if(B.water==='campus'){ const lawn=S.plants.findIndex(p=>p.id==='lawn'); for(let i=0;i<N;i++) if(S.zone[i]===Z_FIELD){ S.plant[i]=lawn; S.bio[i]=.75+R()*.2; } }   // mowed athletic fields
   S.landN=0; for(let i=0;i<N;i++) if(S.terr[i]===LAND) S.landN++;
@@ -465,7 +466,7 @@ function addCavesArches(W){
     if(W==='campus') return !S.zone[i] && S.pid[i]<0 && !around(i,3,j=>S.terr[j]===BUILD||S.zone[j]===Z_ROAD);
     return true; };
   const pick=()=>{ for(let k=0;k<1500;k++){ const i=R()*N|0; if(ok(i)&&far(i)) return i; } return -1; };
-  const nc=W==='ocean'||W==='campus'?2:3, na=W==='campus'?1:2;
+  const nc=W==='campus'?0:W==='ocean'?2:3, na=W==='campus'?1:2;   // no natural caves on the school campus
   for(let k=0;k<nc;k++){ const i=pick(); if(i<0) break; spots.push(i); S.terr[i]=CAVE; S.plant[i]=-1;
     const x=i%COLS, y=(i/COLS)|0; S.elev[i]=Math.max(S.elev[i],.5);
     for(const [dx,dy] of [[-1,-1],[0,-1],[1,-1],[-1,0],[1,0],[0,-2]]){ const X=x+dx, Y=y+dy; if(X<0||Y<0||X>=COLS||Y>=ROWS) continue; const j=Y*COLS+X;
@@ -565,6 +566,7 @@ function seedPlants(){
     for(const p of S.plants){ if(!p.on||!p.start||!suitable(p,i)) continue;
       if(r<p.start){ S.plant[i]=p.idx; S.bio[i]=.35+R()*.6; break; } r-=p.start; } }
   if(S.B.canopy) seedCanopy(S.B.canopy);
+  for(let i=0;i<N;i++) if(S.plant[i]>=0&&bigPlant(S.plants[S.plant[i]])) S.wasTree[i]=1;   // remember where the forest was
 }
 // Closed-canopy stands: patches of old forest where the tree crowns touch. The soil there is
 // kept rich by fast leaf-litter recycling, so these patches don't thin out like the scattered trees.
@@ -615,13 +617,14 @@ function envUpdate(){
 }
 function newDay(){
   for(let i=0;i<N;i++){ if(S.torn[i]>0) S.torn[i]=S.torn[i]>.03?S.torn[i]*.9:0; if(S.mud[i]>0) S.mud[i]=S.mud[i]>.03?S.mud[i]*.85:0; }
+  regrowForest(); weatherRock(); updateNests(); seedBankSprout();
   budgetCaps();
   const nd=S.day+1, s=Math.floor((nd%YEAR)/DPS), dIn=(nd%YEAR)%DPS;
   if(nd%YEAR===0){   // end of a sim year: record measured plant growth and burned area for the "model vs reality" check
     S.yrStats.push({anpp:S.annG/Math.max(1,S.landN)*BIO_G, burned:S.burnedYr/Math.max(1,S.landN)});
     if(S.yrStats.length>10) S.yrStats.shift(); S.annG=0; S.burnedYr=0; }
   if(S.drought>0){ S.drought--; if(S.drought===0){ addLog('The drought ends, but the land stays dry for a while.'); S.postDrought=12; } } else if(S.postDrought>0) S.postDrought--;
-  if(S.storm>0) S.storm--;
+  if(S.storm>0){ S.storm--; rainSoak(.3); } else S.soak=Math.max(0,(S.soak||0)-.45);   // a storm day soaks the ground; dry days let it drain
   const p=S.B.precip*S.B.seasonPrecip[s]*1.3;
   if(R()<p){ S.rain.start=R()*TPD|0; S.rain.len=4+(R()*10|0); } else S.rain.len=0;
   S.dryDays=(S.rain.len>0||S.storm>0)?0:(S.dryDays||0)+1;
@@ -684,12 +687,13 @@ function updateCells(){
     let b=bio[i];
     const g=p.grow*GROW_T*(p.aquatic?1:S.prod)*tf*wf*sf*sun*2*co2f*(1-litter[i]*.8)*(1-scar[i]*.45)*(1-b);
     b+=g; photo+=g; if(!p.aquatic) landG+=g;
-    const lit=b*.0003; b-=lit; det[i]+=lit;   // plants constantly shed leaves, stems and roots
+    const lit=b*.0003*(S.B.seedBank&&wf<.25&&(p.kind==='grass'||p.kind==='flower')?.15:1); b-=lit; det[i]+=lit;   // plants constantly shed leaves, stems and roots (dormant desert plants barely do)
     const isT=p.kind==='tree'||p.kind==='pine';
     // big trees pull a lot of nutrients out of the soil; in poor soil they slowly die back
     soil[i]=Math.max(0,soil[i]-g*(isT?.05:.012)-(isT?b*.00004:0));
     if(isT){ trees++; if(canopy[i]) soil[i]=Math.max(soil[i],.4); else if(soil[i]<.12 || (S.treeCount>S.treeCap && soil[i]<.6 && R()<.5)) b-=.0008*GROW_T; }   // too many trees for the nutrients: the weakest die back
-    if(tf===0||wf<.25) b-=.0006*GROW_T*(p.kind==='cactus'||p.kind==='pear'?.2:p.kind==='tree'||p.kind==='pine'?.25:1);
+    const dryDorm=S.B.seedBank&&(p.kind==='grass'||p.kind==='flower')&&tf>0;   // desert grasses and flowers go dormant in a drought instead of dying
+    if(tf===0||wf<.25){ if(dryDorm) b-=.00035*GROW_T; else b-=.0006*GROW_T*(p.kind==='cactus'||p.kind==='pear'?.2:p.kind==='tree'||p.kind==='pine'?.25:1); }
     if(fall && (p.kind==='tree') && !p.evergreen && R()<.03) det[i]+=.01;   // falling leaves
     if(b<.02){ plant[i]=-1; det[i]+=Math.max(0,bio[i])*.6; bio[i]=0; continue; }
     bio[i]=b; bioSum+=b;
@@ -734,8 +738,9 @@ function updateFires(){
     const x=i%COLS, y=(i/COLS)|0, hot=bigPlant(S.plant[i]>=0?S.plants[S.plant[i]]:null)?1.35:1;   // a burning tree throws more heat and embers
     for(const [dx,dy,w] of [...N4.map(d=>[d[0],d[1],1]),...NDIAG.map(d=>[d[0],d[1],.45])]){ const X=x+dx, Y=y+dy; if(X<0||Y<0||X>=COLS||Y>=ROWS) continue; const j=Y*COLS+X;
       if(S.plant[j]>=0 && !S.fire[j] && !S.flood[j] && S.terr[j]===LAND){ const q=S.plants[S.plant[j]];
-        const ch=Math.min(.95,.42*w*hot*dry*S.bio[j]*q.flammable*(1-S.moist[j]*.55)*(S.raining?.25:1)*o2f*dbt);
+        const ch=Math.min(.95,.42*w*hot*dry*S.bio[j]*q.flammable*(1-S.moist[j]*.55)*(S.raining?(S.storm>0?.05:.12):1)*o2f*dbt);
         if(R()<ch){ S.fire[j]=burnTime(j); next.push(j); S.fireDebt--; S.burnedYr++; } } }
+    if(S.raining && R()<(S.storm>0?.4:.2)){ S.fire[i]=0; S.burnt[i]=Math.max(S.burnt[i],.5); S.moist[i]=1; continue; }   // rain douses the flames (a downpour much faster)
     S.fire[i]--;
     if(S.fire[i]===0){
       const p=S.plant[i]>=0?S.plants[S.plant[i]]:null;
@@ -749,6 +754,108 @@ function updateFires(){
 }
 
 
+
+
+// --- slow recovery of the land --------------------------------------------------------------------
+// Where forest grew before a fire, tornado or flood, seeds from nearby trees slowly sprout again once
+// the ground has recovered: about 1 cleared patch in 80 regrows each day, so it takes a year or two.
+function regrowForest(){
+  if((S.treeCount||0)>=(S.treeCap||1e9)*1.05) return;
+  const trees=S.plants.filter(p=>p.on&&bigPlant(p)); if(!trees.length) return;
+  for(let i=0;i<N;i++){
+    if(!S.wasTree[i]||S.terr[i]!==LAND||S.scar[i]>.3||S.fire[i]||S.flood[i]||R()>.012) continue;
+    const pi=S.plant[i]; if(pi>=0){ const q=S.plants[pi]; if(bigPlant(q)||!(q.kind==='grass'||q.kind==='flower'||q.kind==='fern'||q.kind==='shrub')) continue; }
+    let p=null; const x=i%COLS, y=(i/COLS)|0;
+    for(let k=0;k<10&&!p;k++){ const X=x+((R()*9)|0)-4, Y=y+((R()*9)|0)-4; if(X<0||Y<0||X>=COLS||Y>=ROWS) continue; const j=Y*COLS+X; if(S.plant[j]>=0&&bigPlant(S.plants[S.plant[j]])&&S.plants[S.plant[j]].on) p=S.plants[S.plant[j]]; }   // a parent tree nearby drops the seed
+    if(!p){ if(R()<.25) p=trees[R()*trees.length|0]; else continue; }        // or a seed blows in / was waiting in the soil
+    if(!suitable(p,i)) continue;
+    S.plant[i]=p.idx; S.bio[i]=.1;
+  }
+}
+// Rock weathering (a setting): rain, and especially freezing and thawing, slowly crumble exposed rock
+// into gravelly soil over many years. Very rarely, a stone arch finally gives way.
+const SET={weather:true};
+function weatherRock(){
+  if(!SET.weather || S.dryDays>0) return;                                   // only on days with rain
+  const frost=Math.abs(S.baseTemp)<4?2.2:1;                                 // water freezing in cracks splits rock faster
+  for(let i=0;i<N;i++){ const t=S.terr[i];
+    if(t===ROCK){ S.elev[i]=Math.max(.3,S.elev[i]-.0006*frost);
+      if(R()<.0004*frost){ S.terr[i]=LAND; S.soil[i]=Math.max(S.soil[i],.12); S.elev[i]=Math.max(.25,S.elev[i]-.08); S.distDirty=true; } }
+    else if(t===ARCH && R()<.0004*frost){ S.terr[i]=ROCK; addLog('🪨 After years of rain and frost, a stone arch has collapsed into a pile of rock.'); } }
+}
+
+// Desert seed bank: grass and wildflower seeds lie in the soil for years and sprout all across the
+// desert after a good rain, so plants (and the animals that eat them) aren't stuck by the only water.
+function seedBankSprout(){
+  if(!S.B.seedBank || S.dryDays>0) return;
+  const ps=S.plants.filter(p=>p.on&&(p.kind==='grass'||p.kind==='flower')&&!p.aquatic); if(!ps.length) return;
+  const ch=S.storm>0?.02:.008;
+  let n=0; for(let i=0;i<N;i++){ if(S.terr[i]!==LAND||S.plant[i]>=0||S.flood[i]||R()>ch) continue;
+    const p=ps[R()*ps.length|0]; if(!suitable(p,i)) continue; S.plant[i]=p.idx; S.bio[i]=.12; n++; }
+  if(n>40 && (!S.bloomLog||S.day-S.bloomLog>DPS*2)){ S.bloomLog=S.day; addLog('🌼 After the rain, seeds that waited in the dry soil sprout all across the desert.'); }
+}
+
+// --- beaver dams -------------------------------------------------------------------------------------
+// Beavers build a wall of sticks and mud straight across a narrow part of the river. Water backs up into
+// a pond on the upstream side, and the stretch just downstream runs lower. The Clean up tool removes a dam.
+function findDamSite(a){
+  const x0=a.x|0, y0=a.y|0, wet=(X,Y)=>X>=0&&Y>=0&&X<COLS&&Y<ROWS&&S.terr[Y*COLS+X]===WATER&&!S.dam[Y*COLS+X];
+  for(let k=0;k<60;k++){ const x=x0+((R()*13)|0)-6, y=y0+((R()*13)|0)-6; if(!wet(x,y)) continue;
+    for(const [ax,ay] of [[1,0],[0,1]]){                                      // the direction the river runs
+      if(!wet(x+ax,y+ay)||!wet(x-ax,y-ay)) continue;
+      const px=ay, py=ax, wall=[y*COLS+x]; let ok=true;                       // walk across the river both ways until reaching the banks
+      for(const s of [1,-1]){ let n=1; while(wet(x+px*s*n,y+py*s*n)){ wall.push((y+py*s*n)*COLS+(x+px*s*n)); if(++n>3){ ok=false; break; } } if(!ok) break;
+        const X=x+px*s*n, Y=y+py*s*n; if(X<0||Y<0||X>=COLS||Y>=ROWS||S.terr[Y*COLS+X]===WATER) ok=false; }
+      if(ok && S.dams.every(d=>Math.hypot(d.x-x,d.y-y)>10)) return {x,y,ax,ay,wall}; } }
+  return null;
+}
+function buildDam(site){
+  const up=R()<.5?1:-1, d={x:site.x,y:site.y,ax:site.ax*up,ay:site.ay*up,wall:site.wall,low:[],pond:0};
+  for(const i of d.wall) S.dam[i]=2;
+  const half=Math.ceil(d.wall.length/2)+1;
+  for(let s=1;s<=6;s++) for(let p=-half;p<=half;p++){                      // the stretch just downstream runs lower
+    const X=d.x-d.ax*s+d.ay*p, Y=d.y-d.ay*s+d.ax*p; if(X<0||Y<0||X>=COLS||Y>=ROWS) continue; const i=Y*COLS+X;
+    if(S.terr[i]===WATER&&!S.dam[i]){ S.lowW[i]=1; d.low.push(i); } }
+  S.dams.push(d);
+  addLog('🦫 Beavers have built a dam of sticks and mud across the river. A pond is filling up behind it.');
+}
+function growPond(d){   // flood one more low bank cell on the upstream side
+  for(let k=0;k<10;k++){ const s=1+((R()*6)|0), p=((R()*9)|0)-4, X=d.x+d.ax*s+d.ay*p, Y=d.y+d.ay*s+d.ax*p;
+    if(X<0||Y<0||X>=COLS||Y>=ROWS) continue; const i=Y*COLS+X;
+    if(S.terr[i]===LAND && S.wdist[i]===1 && S.elev[i]<.55){
+      S.terr[i]=WATER; S.elev[i]=.08; S.dam[i]=1; if(S.plant[i]>=0){ S.det[i]+=S.bio[i]*.6; S.plant[i]=-1; S.bio[i]=0; }
+      d.pond++; S.damCount++; S.distDirty=true; return; } }
+}
+function removeDam(i){
+  const k=S.dams.findIndex(d=>d.wall.includes(i)); if(k<0) return false;
+  const d=S.dams[k];
+  for(const j of d.wall) S.dam[j]=0;
+  for(const j of d.low) S.lowW[j]=0;
+  const R2=8; for(let y=d.y-R2;y<=d.y+R2;y++) for(let x=d.x-R2;x<=d.x+R2;x++){ if(x<0||y<0||x>=COLS||y>=ROWS) continue; const j=y*COLS+x;
+    if(S.dam[j]===1){ S.dam[j]=0; S.terr[j]=LAND; S.elev[j]=.18; S.moist[j]=1; S.mud[j]=1; S.damCount--; } }   // the pond drains, leaving wet mud
+  S.dams.splice(k,1); S.distDirty=true;
+  addLog('🧽 The beaver dam is pulled apart and the pond drains away. (Beavers may come back and rebuild it.)');
+  return true;
+}
+
+// --- bird nests ------------------------------------------------------------------------------------
+// A few trees hold a small nest. In nesting season a bird of a species that breeds then flies in,
+// sits on the nest for a while and leaves a clutch of eggs, which hatch some days later.
+function nestTree(i){ return S.plant[i]>=0 && (bigPlant(S.plants[S.plant[i]])||S.plants[S.plant[i]].kind==='cactus') && S.bio[i]>.5; }
+function updateNests(){
+  S.nests=S.nests.filter(n=>nestTree(n.i));                                // a nest is lost if its tree burns or falls
+  const want=3;
+  for(let k=0;S.nests.length<want&&k<200;k++){ const i=R()*N|0; if(nestTree(i)&&S.nests.every(n=>Math.hypot(n.i%COLS-i%COLS,((n.i/COLS)|0)-((i/COLS)|0))>8)) S.nests.push({i,eggs:0,hatch:0,sp:null}); }
+  const season=Math.floor((S.day%YEAR)/DPS);
+  for(const n of S.nests){
+    if(n.eggs && S.day>=n.hatch){ n.eggs=0; n.sp=null; continue; }          // the eggs hatch (the chicks are part of the species' normal breeding)
+    if(n.coming && !S.animals.some(a=>a.id===n.coming&&!a.dead&&a.state==='nest')) n.coming=0;
+    if(n.eggs||n.coming) continue;
+    const birds=S.animals.filter(a=>!a.dead&&a.sp.habitat==='air'&&a.weight<3&&!a.sp.swarm&&!/vulture/.test(a.sp.id)&&a.sp.born&&a.sp.born.includes(season)&&a.age>=a.sp.mature*TPD&&a.state!=='dormant');
+    if(!birds.length||R()>.25) continue;
+    const b=birds[R()*birds.length|0]; b.state='nest'; b.nest=n; b.nestT=0; n.coming=b.id;
+  }
+}
 
 // --- hibernation: where each kind of animal spends the winter ------------------------------------
 // Bears walk to a cave (or dig a den under a tree), snakes and lizards head for rock crevices and caves,
@@ -838,14 +945,19 @@ function updateTornado(){
 // Flooded plants slowly drown, small animals that can't swim may drown (burrows flood first),
 // and the receding water leaves wet soil and a layer of nutrient-rich silt.
 function floodable(i){ const t=S.terr[i]; return (t===LAND||t===BURROW) && S.wdist[i]>0; }
-function startFlood(){
-  if(!S.terr.some(t=>t===WATER)){ addLog('There is no river here to flood.'); return; }
+function startFlood(fromRain){
+  if(!S.terr.some(t=>t===WATER)){ if(!fromRain) addLog('There is no river here to flood.'); return; }
   const F=S.floodEv;
-  if(F){ if(F.amp>=4){ addLog('🌊 The flood is already as high as it can get.'); return; }
-    F.amp++; F.t=Math.min(F.t,F.peak); F.len=F.peak+TPD*(3+F.amp);                 // more rain on top: the water rises again and stays longer
-    addLog(`🌊 More heavy rain! The flood rises even higher (level ${F.amp}).`); return; }
-  S.floodEv={t:0,peak:TPD,len:TPD*4,cells:0,amp:1}; S.storm=Math.max(S.storm,1); S.drought=0;
-  addLog('🌊 Heavy rain upstream: the water rises and spills over its banks!');
+  if(F){ if(F.amp>=4){ if(!fromRain) addLog('🌊 The flood is already as high as it can get.'); return; }
+    F.amp++; F.scale=Math.min(1,(F.scale||1)+.2); F.t=Math.min(F.t,F.peak); F.len=F.peak+TPD*(3+F.amp);   // more rain on top: the water rises again and stays longer
+    addLog(fromRain?`🌊 Still more rain! The flood keeps rising (level ${F.amp}).`:`🌊 More heavy rain! The flood rises even higher (level ${F.amp}).`); return; }
+  S.floodEv={t:0,peak:TPD,len:TPD*(fromRain?3:4),cells:0,amp:1,scale:fromRain?.55:1}; S.storm=Math.max(S.storm,1); S.drought=0;
+  addLog(fromRain?'🌊 After storm after storm, the ground can\'t soak up any more. The river spills over its banks.':'🌊 Heavy rain upstream: the water rises and spills over its banks!');
+}
+// Rain soaks into the ground. Storm after storm in a short time fills it up, and the extra water runs off into a flood.
+function rainSoak(add){
+  S.soak=(S.soak||0)+add;
+  if(S.soak>=2.6){ if(!S.floodEv){ startFlood(true); S.soak-=1.4; } else if(S.floodEv.amp<4){ startFlood(true); S.soak-=1.1; } }
 }
 function updateFlood(){
   const F=S.floodEv; if(!F) return;
@@ -853,7 +965,7 @@ function updateFlood(){
   const L=F.t<F.peak?F.t/F.peak:Math.max(0,1-(F.t-F.peak)/(F.len-F.peak)), sa=Math.sqrt(F.amp); F.L=L;
   if(F.t%2===0||F.t===1){ let n=0;
     for(let i=0;i<N;i++){ if(!floodable(i)) continue;
-      const reach=L*8.5*sa*(1-clamp((S.elev[i]-.12-.09*(F.amp-1))*1.5,0,.85));            // low ground near the water floods farthest; higher floods climb higher
+      const reach=L*8.5*sa*(F.scale||1)*(1-clamp((S.elev[i]-.12-.09*(F.amp-1))*1.5,0,.85));            // low ground near the water floods farthest; higher floods climb higher
       if(S.wdist[i]<=reach){ const d=clamp(1+Math.floor((reach-S.wdist[i])/2.2),1,4);
         if(!S.flood[i] && S.fire[i]) S.fire[i]=0; S.flood[i]=d; n++; }
       else if(S.flood[i]){ S.flood[i]=0; S.mud[i]=1; S.soil[i]=Math.min(1,S.soil[i]+.05); }
@@ -1049,7 +1161,7 @@ function think(a){
     if(p){ // run for cover if there is some close by, otherwise just run
       if(land){ const i=findCell(a,5,refugeTest(a)); if(i>=0){ goRest(a,'hide',i,24); return; } }
       a.state='flee'; a.tgt=p; return; } }
-  if(sp.drinks && a.water<.35){ a.state='drink'; a.tgt=null; return; }
+  if(sp.drinks && a.water<(sp.wetFood?.2:.35)){ a.state='drink'; a.tgt=null; return; }   // animals that get water from food only go when really thirsty
   const hungry=a.energy<(sp.eatsAnimals?.5+.4*a.aggr:.88);   // aggressive hunters hunt even when not very hungry
   if(RESTING.has(a.state) && a.restT>0 && a.energy>.3) return;   // stay put until the timer runs out (unless starving or thirsty)
   if(hungry){
@@ -1126,7 +1238,7 @@ function attack(a,p){
 }
 function tryDrink(a){
   if(!a.sp.drinks) return false;
-  if(S.wdist[cellOf(a.x,a.y)]<=1){ a.water=1; if(a.state==='drink'){ a.state='wander'; a.rt=0; } return true; }
+  if(S.wdist[cellOf(a.x,a.y)]<=1){ a.water=1; if(a.state==='drink'){ a.state='wander'; a.rt=0; a.leaveT=TPD*.7; } return true; }   // after a good drink, head back out
   return false;
 }
 function waterDir(a){
@@ -1173,6 +1285,13 @@ function act(a){
     if(d<.45){ a.gT=0; eatAt(a,i); return; }
     if(++a.gT>36){ a.bad=i; a.gT=0; a.state='wander'; a.rt=0; return; }   // can't get there (river or cliff in the way): try somewhere else
     spd=Math.min(spd,d); }
+  else if(a.state==='nest'){ const n=a.nest; if(!n||!nestTree(n.i)){ a.state='wander'; a.nest=null; if(n) n.coming=0; return; }
+    const tx=(n.i%COLS)+.62, ty=((n.i/COLS)|0)+.5; dx=tx-a.x; dy=ty-a.y; const d=Math.hypot(dx,dy);
+    if(d<.25){ a.x=tx; a.y=ty; a.atNest=true; a.settled=true; a.perch='nest';
+      if(++a.nestT>TPD*.45){ n.eggs=2+(R()*3|0); n.hatch=S.day+3; n.sp=sp.id; n.coming=0; a.state='wander'; a.atNest=false; a.nest=null; a.settled=false; a.perch=null; a.rt=0;   // eggs laid: off she goes
+        if(!S.nestLog||S.day-S.nestLog>DPS){ S.nestLog=S.day; addLog(`🪺 A ${sp.name.toLowerCase()} has laid ${n.eggs} eggs in a nest.`); } }
+      return; }
+    spd=Math.min(spd,d); }
   else if(a.state==='den'){ const i=a.denTgt, tx=(i%COLS)+.5, ty=((i/COLS)|0)+.5; dx=tx-a.x; dy=ty-a.y; const d=Math.hypot(dx,dy);
     if(d<.35||++a.denT>TPD*3){ if(d<.35){ a.x=tx; a.y=ty; } a.denned=true; a.settled=true; a.state='dormant'; return; }   // arrived (or gave up and dug in on the way)
     spd=Math.min(spd*(sp.ecto?.6:.85),d); }
@@ -1198,21 +1317,22 @@ function act(a){
           if(opts.length){ const [ox,oy]=opts[R()*opts.length|0]; a.hd=Math.atan2(oy,ox); dx=Math.cos(a.hd); dy=Math.sin(a.hd); } else { dx=0; dy=0; } } }
       else if(R()<.3){ const t=findCell(a,5,isTree); if(t>=0){ a.hd=Math.atan2(((t/COLS)|0)+.5-a.y,(t%COLS)+.5-a.x); dx=Math.cos(a.hd); dy=Math.sin(a.hd); } }
     }
+    if(sp.engineer==='dam' && S.dams.length && R()<.25){ let best=null, bd=1e9; for(const d of S.dams){ const dd=Math.hypot(d.x-a.x,d.y-a.y); if(dd<bd){ bd=dd; best=d; } }   // beavers live in their own pond
+      if(best && bd>7){ a.hd=Math.atan2(best.y+.5-a.y,best.x+.5-a.x); dx=Math.cos(a.hd); dy=Math.sin(a.hd); } }
+    if(a.leaveT>0){ a.leaveT--; const g=waterDir(a), w=S.wdist[cellOf(a.x,a.y)];               // don't hang around the waterhole once it's had its drink
+      if(g && w<6 && R()<.6){ a.hd=Math.atan2(-g[1],-g[0])+(R()-.5)*.8; dx=Math.cos(a.hd); dy=Math.sin(a.hd); } }
     if(sp.forages && a.energy<.95){ const i=cellOf(a.x,a.y); if(foodAt(sp,i)>.05 && eatAt(a,i)) return; }
-    if(sp.drinks && a.water<.7) tryDrink(a);
+    if(sp.drinks && a.water<.7 && !a.leaveT) tryDrink(a);
   }
   moveBy(a,dx,dy,spd);
 }
 function engineer(a){
   const sp=a.sp, x=a.x|0, y=a.y|0;
   if(sp.engineer==='dam'){
-    if(S.damCount>=(S.counts[sp.id]||0)*18) return;
-    for(let k=0;k<6;k++){ const X=clamp(x+((R()*5)|0)-2,0,COLS-1), Y=clamp(y+((R()*5)|0)-2,0,ROWS-1), i=Y*COLS+X;
-      if(S.terr[i]===LAND && S.wdist[i]===1 && S.elev[i]<.55){
-        S.terr[i]=WATER; S.elev[i]=.08; S.dam[i]=1; if(S.plant[i]>=0){ S.det[i]+=S.bio[i]*.6; S.plant[i]=-1; S.bio[i]=0; }
-        S.damCount++; S.distDirty=true;
-        if(S.damCount===1) addLog('🦫 Beavers start building a dam. The pond is growing.');
-        return; } }
+    const n=S.counts[sp.id]||0;
+    let d=S.dams.find(d=>Math.hypot(d.x-a.x,d.y-a.y)<14);
+    if(!d && S.dams.length<Math.max(1,Math.round(n/6))){ const site=findDamSite(a); if(site){ buildDam(site); return; } }
+    if(d && S.damCount<n*18 && d.pond<40){ growPond(d); growPond(d); }
   } else if(sp.engineer==='burrow'){
     const i=y*COLS+x;
     if(S.terr[i]===LAND && S.burrowCount<(S.counts[sp.id]||0)*1.3 && (S.plant[i]<0||S.plants[S.plant[i]].kind==='grass')){
@@ -1240,7 +1360,7 @@ function updateAnimals(){
     if(a.settled) tm*=a.state==='bask'?.45:.6;                                 // resting saves energy (basking in the sun even more)
     const used=a.meta*tm*(a.state==='flee'||a.state==='hunt'?1.25:1);
     a.energy-=used; resp+=used*sp.bite*16;
-    if(sp.drinks) a.water-=(dormant?.05:1)*sp.thirst*(1+Math.max(0,T-22)/18*(.5+a.coat)*(a.settled&&a.state==='shade'?.3:1))*(S.drought>0?1.5:1);
+    if(sp.drinks) a.water-=(dormant?.05:1)*sp.thirst*(1-sp.wetFood)*(1+Math.max(0,T-22)/18*(.5+a.coat)*(a.settled&&a.state==='shade'?.3:1))*(S.drought>0?1.5:1);
     if(a.energy<=0){ a.energy=0; a.health-=.012; }
     if(a.water<=0){ a.water=0; a.health-=.015; }
     if(S.litter[i]>0) a.health-=.004*S.litter[i];
@@ -1268,11 +1388,12 @@ function updateAnimals(){
       if(!S.wakeLog[sp.id]||S.day-S.wakeLog[sp.id]>DPS*2){ S.wakeLog[sp.id]=S.day; addLog(`☀️ ${sp.name}s wake up and come out of hibernation.`); } }
     if(dormant){ a.state='dormant'; a.settled=true; continue; }
     if(a.state==='dormant'){ a.rt=0; a.settled=false; }
+    if(a.state==='nest'){ act(a); continue; }                                   // a bird on its way to (or sitting on) a nest
     if(--a.rt<=0){ a.rt=4+(R()*4|0); think(a); }
     act(a);
     if(a.dead) continue;   // flew off to migrate
     if(a.cache>0){ a.cache*=1-.15/TPD; if(a.energy<.6){ const perDay=a.meta*TPD, need1=sp.eatKg*(a.n||1), take=Math.min(a.cache,(1-a.energy)/perDay*need1); a.cache-=take; a.energy+=take/need1*perDay; const ks=S.kstat[sp.id]; if(ks) ks.ate+=take/(a.n||1); if(a.state==='hunt'){ a.state='wander'; a.tgt=null; } } if(a.cache<.01) a.cache=0; }
-    if(sp.engineer && a.energy>.4 && R()<.003) engineer(a);
+    if(sp.engineer && a.energy>.4 && R()<(sp.engineer==='dam'&&S.dams.length?.012:.003)) engineer(a);
     // reproduction (simplified: no mates needed)
     if(a.cd>0) a.cd--;
     else if(!sp.noBreed && !a.migrating && a.age>sp.mature*TPD && a.energy>(sp.swarm?.72:.65) && a.health>.6 && (!sp.drinks||a.water>.4) && (sp.swarm||(a.fem&&sp.born.includes(S.season)))){
@@ -1410,7 +1531,7 @@ function paintAt(tool,cx,cy,plantIdx){
       case 'cave': if(S.terr[i]!==WATER){ S.terr[i]=CAVE; S.plant[i]=-1; S.bio[i]=0; } break;
       case 'arch': if(S.terr[i]!==WATER){ S.terr[i]=ARCH; S.plant[i]=-1; S.bio[i]=0; } break;
       case 'litter': if(S.terr[i]!==ROCK) S.litter[i]=Math.min(1,S.litter[i]+.35); break;
-      case 'erase': S.litter[i]=0; S.bones[i]=0; S.poop[i]=0; S.carr[i]=0; if(S.terr[i]===ROCK||S.terr[i]===CAVE||S.terr[i]===ARCH||S.terr[i]===BURROW){ if(S.terr[i]===BURROW) S.burrowCount--; S.terr[i]=LAND; } break;
+      case 'erase': if(S.dam[i]===2) removeDam(i); S.litter[i]=0; S.bones[i]=0; S.poop[i]=0; S.carr[i]=0; if(S.terr[i]===ROCK||S.terr[i]===CAVE||S.terr[i]===ARCH||S.terr[i]===BURROW){ if(S.terr[i]===BURROW) S.burrowCount--; S.terr[i]=LAND; } break;
       case 'fire': ignite(i); break;
     }
   }

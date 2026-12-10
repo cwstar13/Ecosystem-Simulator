@@ -35,7 +35,7 @@ const TOOL_HINT={inspect:'Click an animal to follow it, or any spot to read its 
 
 // --- geometry -----------------------------------------------------------------------
 const wLift=()=>LIFT*.05+clamp(S.wlev||0,-1,1.6)*3.2;   // the water surface rises in a flood and drops in a drought
-function lift(i){ const t=S.terr[i]; if(!TILT) return 0; if(t===WATER) return wLift();
+function lift(i){ const t=S.terr[i]; if(!TILT) return 0; if(t===WATER) return wLift()-(S.lowW[i]?2.4:0);   // the river runs lower below a beaver dam
   const l=S.elev[i]*LIFT+(t===ROCK?4:t===BUILD?S.bh[i]:0);
   if(t===BUILD) return l;                                       // banks just in front of water stay low, so they can't hide a narrow stream
   if(i>=COLS && S.terr[i-COLS]===WATER) return Math.min(l,Math.max(wLift(),LIFT*.05)+2.5);
@@ -59,6 +59,7 @@ function cellColor(i){
     c=mix([66,134,196],[26,72,138],Math.min(S.ldist[i],9)/9); if(S.ldist[i]===1) c=mix(c,[110,170,190],.35); c=c.map(v=>v*(.97+NOISE[i]*.06));
     const pi=S.plant[i]; if(pi>=0){ const p=S.plants[pi]; if(p.kind!=='kelp') c=mix(c,p.color,S.bio[i]*.5); }
     if((S.wlev||0)<-.3 && S.ldist[i]===1) c=mix(c,[132,110,82],clamp((-S.wlev-.3)*1.1,0,.7));   // in a drought the edges dry out into mud
+    if(S.lowW[i]) c=mix(c,[128,134,112],.28);                                // shallower, muddier water below a dam
     if(frozen(i)){ c=mix(c,[206,226,240],.82); if(S.raining&&S.temp<0) c=mix(c,[244,247,250],.6); c=c.map(v=>v*(.98+NOISE[i]*.04)); }   // a frozen top layer
     return c;
   }
@@ -92,6 +93,32 @@ function cellColor(i){
   if(TILT && t!==WATER){ const x=i%COLS; if(x>0){ const sl=(e-S.elev[i-1])*3.2; c=c.map(v=>v*(1+clamp(sl,-.35,.35))); } }
   return c;
 }
+// --- beaver dams and bird nests ---------------------------------------------------------------------
+function drawDamWall(g,x,y,i){
+  const w=CW*.66, h=CY*.55;
+  g.fillStyle='#5a4128'; E(g,x,y,w,h); g.fill();                                       // mud and packed branches
+  g.fillStyle='#7a5a38'; E(g,x,y-h*.35,w*.92,h*.55); g.fill();
+  g.lineCap='round';
+  for(let k=0;k<7;k++){ const r=((i*31+k*17)%100)/100, r2=((i*13+k*41)%100)/100, a=(r-.5)*1.4+(k%2?0:Math.PI);   // sticks poking out at all angles
+    g.strokeStyle=k%3?'#8b6a44':'#4b3520'; g.lineWidth=k%3?1.1:1.4; g.beginPath();
+    const cx=x+(r2-.5)*w*1.3, cy=y-h*(.2+r*.5); g.moveTo(cx-Math.cos(a)*w*.55,cy-Math.sin(a)*h*.6); g.lineTo(cx+Math.cos(a)*w*.55,cy+Math.sin(a)*h*.6); g.stroke(); }
+  g.lineCap='butt';
+  g.fillStyle='rgba(255,255,255,.35)'; g.fillRect(x-w*.8,y+h*.75,w*1.6,1);             // a little water spilling over
+}
+function nestPos(n){
+  const i=n.i; if(S.plant[i]<0) return null; const p=S.plants[S.plant[i]], jg=p.jungle||0;
+  const w=p.kind==='tree'&&p.tall?CW*3:p.kind==='cactus'?CW*1.5:CW*2.3, bs=.55+.45*Math.round(S.bio[i]*2)/2;
+  const gy=TOP+(((i/COLS)|0)+.75)*CY-lift(i), up=(p.kind==='cactus'?20:38+jg-23)*bs/32*w*(w/CW>2?1:1);
+  return {x:(i%COLS+.5)*CW+w*.1*bs, y:gy-up, sy:gy+.015};
+}
+function drawNest(g,x,y,n){
+  if(n.eggs){ const blue=n.sp&&/robin|bluebird|jay/.test(n.sp);
+    for(let k=0;k<Math.min(n.eggs,4);k++){ g.fillStyle=blue?'#8fd3e8':'#f1ece0'; E(g,x-2+k*1.35,y-1.3,.95,.75); g.fill(); } }
+  g.fillStyle='#6b4f30'; E(g,x,y,3.6,1.7); g.fill();                                    // the cup of woven twigs
+  g.strokeStyle='#9a7a52'; g.lineWidth=.7; g.beginPath(); g.ellipse(x,y-.4,3.4,1.1,0,Math.PI*1.05,Math.PI*1.95); g.stroke();
+  g.strokeStyle='#4a361f'; g.lineWidth=.5; g.beginPath(); g.moveTo(x-3.8,y+.2); g.lineTo(x-1,y+1.2); g.moveTo(x+3.6,y-.2); g.lineTo(x+.8,y+1.3); g.stroke();
+}
+
 // --- caves and stone arches ----------------------------------------------------
 const rockSprites={};
 function rockStyle(){ const k=S.key; return k==='desert'?{c:[188,118,76],d:[132,74,48],top:null}:k==='arctic'?{c:[132,138,146],d:[88,94,102],top:'#f4f7fa'}:k==='rainforest'?{c:[112,108,92],d:[70,68,58],top:'#4f7f36'}:k==='ocean'?{c:[150,138,120],d:[100,90,78],top:null}:{c:[140,132,120],d:[92,86,78],top:'#5f8a3c'}; }
@@ -187,7 +214,6 @@ function drawTerrain(){
     if(t===ROCK){ g.fillStyle='rgba(255,255,255,.14)'; g.fillRect(x*CW,y0,CW,2); if(NOISE[i]>.6){ g.strokeStyle='rgba(40,35,30,.3)'; g.lineWidth=.6; g.beginPath(); const o=(NOISE[i]-.6)*15; g.moveTo(x*CW+2+o,y0+2); g.lineTo(x*CW+4+o,y0+5); g.lineTo(x*CW+3+o,y0+7); g.stroke(); } }
     else if(t===LAND && !S.fire[i] && NOISE[i]>.9 && S.plant[i]<0){ g.fillStyle=rgb(mix(c,[90,85,80],.45)); E(g,x*CW+3+NOISE[i]*5,cy+2,1.2,.8); g.fill(); }   // pebble
     if(t===WATER && !frozen(i) && ((i*13+((frame/40)|0))%11===0)) rip.push(x*CW,cy);
-    if(t===WATER && S.dam[i] && S.wdist[i]===0 && S.ldist[i]===1){ g.strokeStyle='#6b4a2e'; g.lineWidth=1.6; g.beginPath(); g.moveTo(x*CW+1,cy-1); g.lineTo(x*CW+11,cy+1); g.moveTo(x*CW+2,cy+2); g.lineTo(x*CW+10,cy-2); g.stroke(); }
     if(t===BURROW){ g.fillStyle='#8a6a48'; E(g,cx,cy+1,4.5,2.6); g.fill(); g.fillStyle='#2a1c12'; E(g,cx,cy+.5,2.4,1.4); g.fill(); }
     if(S.litter[i]>.05){ g.fillStyle='rgba(238,238,242,.95)'; g.fillRect(x*CW+2,cy+1,2.4,1.6); if(S.litter[i]>.4){ g.fillStyle='#4a8ad0'; g.fillRect(x*CW+7,cy-2,1.6,2.6); } }
     if(S.carr[i]>.15){ g.fillStyle='#7a2e22'; E(g,cx-1,cy+1,2.6,1.5); g.fill(); }
@@ -363,6 +389,7 @@ function render(frac){
 function buildStatic(){
   const items=[], season=S.season, snow=S.baseTemp<0;
   for(let i=0;i<N;i++){
+    if(S.dam[i]===2){ items.push({y:TOP+(((i/COLS)|0)+.7)*CY-lift(i)+.03,damw:i,x:(i%COLS+.5)*CW,gy:TOP+(((i/COLS)|0)+.7)*CY-lift(i)}); }
     const pi=S.plant[i];
     if(pi>=0){ const p=S.plants[pi]; if(p.kind==='grass'||p.kind==='algae') continue;
       const spr=plantSprite(p,season,Math.round(S.bio[i]*2),snow&&!p.aquatic); if(!spr) continue;
@@ -398,9 +425,11 @@ function dynamicItems(items,frac){
     const fly=sp.habitat==='air';
     const f=fly?(((S.tick>>1)+a.id)&1):(moving?(((S.tick)+a.id)&1):0);
     let sy=gy+(fly?.01:0); if(sp.arboreal){ const ci=cellOf(x,y); if(isTree(ci)) sy=1e6+sy; }   // hanging sloths are drawn on top so the canopy in front doesn't hide them
+    if(a.atNest && a.nest){ const p=nestPos(a.nest); if(p){ items.push({y:p.sy+.02,an:a,x:p.x,gy:p.y-1.5,sz:s*.85,f:0,fly:false,onNest:true}); continue; } }   // sitting on its nest
     items.push({y:sy,an:a,x:sx,gy,sz:s,f,fly});
   }
   stuUpdate();
+  for(const n of S.nests){ const p=nestPos(n); if(p) items.push({y:p.sy,nest:n,x:p.x,gy:p.y}); }
   for(const i of S.fires){ if(!S.fire[i]) continue; const p=S.plant[i]>=0?S.plants[S.plant[i]]:null, big=p&&(p.kind==='tree'||p.kind==='pine'||p.kind==='palm');
     const gy=TOP+(((i/COLS)|0)+.75)*CY-lift(i); items.push({y:gy+.02,flame:i,x:(i%COLS+.5)*CW,h:(big?CW*1.7:CW*.95)*(.65+.35*Math.min(1,S.fire[i]/4))}); }
   if(S.tornado){ const T=S.tornado, X=T.px+(T.x-T.px)*frac, Y=T.py+(T.y-T.py)*frac; items.push({y:2e6,torn:1,x:X*CW,gy:groundY(X,Y)}); }   // drawn on top of everything so trees don't hide it
@@ -417,6 +446,8 @@ function drawItems(items){
     if(it.flame!==undefined){ drawFlame(ctx,it.x,it.y,it.h,it.flame); continue; }
     if(it.torn){ drawTornado(ctx,it.x,it.gy); continue; }
     if(it.truck){ drawTruck(ctx,it.x,it.gy,it.truck); continue; }
+    if(it.damw!==undefined){ drawDamWall(ctx,it.x,it.gy,it.damw); continue; }
+    if(it.nest){ drawNest(ctx,it.x,it.gy,it.nest); continue; }
     if(it.arch||it.cave){ const s=rockSprite(it.arch?'arch':'cave'), w=CW*(it.arch?2.9:3.6), h=w*s.height/s.width; ctx.drawImage(s,it.x-w/2,it.y-h*.94,w,h); continue; }
     if(it.s){ const w=it.w, jg=it.jg||0, h=it.sq?w:w*(40+jg)/32; ctx.globalAlpha=it.a; ctx.drawImage(it.s,it.x-w/2,it.y-h*(it.sq?.95:(38+jg)/(40+jg)),w,h); ctx.globalAlpha=1; continue; }
     const a=it.an, sp=a.sp, dw=it.sz*1.45, dh=dw*.75;
@@ -427,7 +458,7 @@ function drawItems(items){
     const swim=!water&&!it.fly&&sp.habitat==='land'&&!sp.walkOnWater&&!onIce&&S.terr[cellOf(a.x,a.y)]===WATER;   // land animal swimming: only George stands on the water
     if(it.fly){ y-=AIRLIFT+Math.sin((S.tick+a.id*7)*.3)*1.5;
       ctx.fillStyle='rgba(0,0,0,.16)'; E(ctx,it.x,it.gy,dw*.22,dw*.07); ctx.fill(); }
-    else if(!water&&!swim&&!hang){ ctx.fillStyle='rgba(0,0,0,.2)'; E(ctx,it.x,y,dw*.26,dw*.08); ctx.fill(); }
+    else if(!water&&!swim&&!hang&&!it.onNest){ ctx.fillStyle='rgba(0,0,0,.2)'; E(ctx,it.x,y,dw*.26,dw*.08); ctx.fill(); }
     if(water && sp.habitat==='water') ctx.globalAlpha=onIce?.3:.82;          // fish under the ice are only faintly visible
     const sleep=a.state==='dormant', inCave=sleep&&a.denned&&S.terr[cellOf(a.x,a.y)]===CAVE;
     if(sleep){ ctx.globalAlpha=inCave?.85:.7;
@@ -725,13 +756,14 @@ function startWorld(){ newWorld($('biomeSel').value); selected=null; hidden.clea
   terrDirty=true; buildSpeciesList(); updateBiomeCard(); updateLog(); drawGraph(); }
 $('biomeSel').onchange=startWorld; $('newBtn').onclick=startWorld;
 $('mutSel').onchange=e=>{ MUT=+e.target.value; };
+$('weatherChk').onchange=e=>{ SET.weather=e.target.checked; addLog(SET.weather?'🪨 Rock weathering is on: rain and frost will slowly wear down rocks.':'Rock weathering is off.'); updateLog(); };
 $('sealChk').onchange=e=>{ S.sealed=e.target.checked; addLog(S.sealed?'🫙 The air is now sealed off from the rest of the planet.':'The air mixes with the rest of the planet again.'); updateLog(); };
 $('climate').oninput=e=>{ S.climate=+e.target.value; $('climateV').textContent=(S.climate>0?'+':'')+S.climate+'°C'; };
 $('evDrought').onclick=()=>{ S.drought=15; addLog('☀️ A drought begins (15 days): no rain, fast evaporation.'); updateLog(); };
 $('evFire').onclick=()=>{ S.fireDebt=Math.max(S.fireDebt||0,S.landN*.045*Math.pow(fireDryness(),1.9));   // dry fuel has built up: much more of it after a drought
   for(let k=0;k<3;k++){ for(let t=0;t<300;t++){ const i=R()*N|0; if(S.plant[i]>=0&&S.terr[i]===LAND){ const x=i%COLS, y=(i/COLS)|0; for(let dy=-1;dy<=1;dy++) for(let dx=-1;dx<=1;dx++){ const X=x+dx, Y=y+dy; if(X>=0&&Y>=0&&X<COLS&&Y<ROWS&&S.plant[Y*COLS+X]>=0) ignite(Y*COLS+X); } break; } } }
   const d=fireDryness(); addLog(d>=1.8?'🔥 A wildfire breaks out, and the land is bone dry. It will spread fast!':d>=1.3?'🔥 A wildfire breaks out in the dry brush.':'🔥 A wildfire breaks out.'); updateLog(); };
-$('evRain').onclick=()=>{ S.drought=0; S.storm=2; addLog('🌧️ A two-day rainstorm rolls in.'); updateLog(); };
+$('evRain').onclick=()=>{ S.drought=0; S.storm=Math.max(S.storm,2); addLog('🌧️ A two-day rainstorm rolls in.'); rainSoak(.9); terrDirty=true; updateLog(); };   // storm after storm can flood the river
 $('evTornado').onclick=()=>{ if(S.tornado){ addLog('A tornado is already on the ground.'); updateLog(); return; } startTornado(); updateLog(); };
 $('evFlood').onclick=()=>{ startFlood(); terrDirty=true; updateLog(); };
 
